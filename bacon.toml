@@ -1,0 +1,13 @@
+default_job = "lint"
+
+[jobs.lint]
+command = ["selene", "."]
+need_stdout = true
+default_watch = false
+watch = ["src"]
+
+[jobs.fmt]
+command = ["stylua", "--check", "."]
+need_stdout = true
+default_watch = false
+watch = ["src"]
