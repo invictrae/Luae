@@ -1,4 +1,4 @@
-set windows-shell := ["powershell.exe", "-NoLogo", "-Command"]
+set shell := ["cmd", "/c"]
 
 default:
     @just --list
