@@ -10,7 +10,7 @@ fmt-check:
     stylua --check .
 
 lint:
-    selene .
+    selene src tests
 
 portability:
     lune run tests/checks/portability.luau
