@@ -2,9 +2,11 @@ local fs = require("@lune/fs")
 local process = require("@lune/process")
 
 local LUNE_REQUIRE = [[%f[%w_]require%s*[%(%[%s"']*@lune/]]
+local HOST_DIRECTORY = "src/hosts/"
+local CLI_ENTRY = "src/cli.luau"
 
 local function isExempt(path: string): boolean
-	return path:sub(1, #"src/hosts/") == "src/hosts/" or path == "src/cli.luau"
+	return path:sub(1, #HOST_DIRECTORY) == HOST_DIRECTORY or path == CLI_ENTRY
 end
 
 local offenders: { string } = {}
@@ -27,7 +29,7 @@ scan("src")
 if #offenders > 0 then
 	table.sort(offenders)
 	for _, path in offenders do
-		print(path .. " requires a Lune API; only src/hosts/ and src/cli.luau may")
+		print("portability: " .. path .. " requires a Lune API outside src/hosts/ and src/cli.luau")
 	end
 	process.exit(1)
 else
