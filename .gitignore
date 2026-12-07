@@ -1,0 +1,6 @@
+# generated bench output
+/bench/results/
+
+# build artifacts
+/build/
+*.luac

@@ -12,7 +12,13 @@ fmt-check:
 lint:
     selene .
 
-check: fmt-check lint
+portability:
+    lune run tests/checks/portability.luau
+
+check: fmt-check lint portability
+
+unit:
+    lune run tests/unit
 
 setup:
     lune setup
