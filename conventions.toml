@@ -1,0 +1,48 @@
+[commit]
+types = ["build", "chore", "docs", "feat", "fix", "ops", "perf", "refactor", "revert", "style", "test"]
+scopes = []
+header-length = 100
+body-line-length = 100
+footer-line-length = 100
+allow-empty-scope = false
+ignore-merge-commits = true
+ignore-fixup-squash = true
+
+[[changelog.sections]]
+title = "Added"
+types = ["feat"]
+
+[[changelog.sections]]
+title = "Changed"
+types = ["perf", "refactor"]
+
+[[changelog.sections]]
+title = "Deprecated"
+types = []
+
+[[changelog.sections]]
+title = "Removed"
+types = []
+
+[[changelog.sections]]
+title = "Fixed"
+types = ["fix"]
+
+[[changelog.sections]]
+title = "Security"
+types = []
+
+[version]
+tag-template = "{package}-v{version}"
+first-version = "0.1.0"
+breaking-pre-1 = "minor"
+
+[[version.packages]]
+name = "luae"
+# fsversion rejects a "." package path, so the repository root uses the empty path.
+path = ""
+
+[[version.packages.files]]
+path = "src/version.luau"
+format = "regex"
+regex = 'luae = "(\d+\.\d+\.\d+)"'
