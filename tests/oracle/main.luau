@@ -12,7 +12,12 @@ end
 local function verifyHead(upstream: string): string
 	local head = lib.head(upstream)
 	if head == nil then
-		lib.fail(string.format("%s is missing or not a git checkout; run `just oracle-fetch`", upstream))
+		lib.fail(
+			string.format(
+				"%s is missing or not a git checkout; run `just oracle-fetch --force` to replace it",
+				upstream
+			)
+		)
 	end
 	if head ~= lib.pin then
 		lib.fail(string.format("%s is at %s, expected %s; %s", upstream, head, lib.pin, removeInstruction(upstream)))
@@ -122,6 +127,39 @@ local function cacheValue(upstream: string, key: string): string?
 		return nil
 	end
 	return fs.readFile(cache):match(key .. ":[A-Z]+=([^\r\n]+)")
+end
+
+local function compilerFamily(candidate: string, line: string): (string, string)
+	local text = (candidate .. " " .. line):lower()
+	if text:find("clang", 1, true) then
+		return "clang", "5.0"
+	end
+	if text:find("microsoft", 1, true) then
+		return "cl", "19.11"
+	end
+	return "g++", "7.0"
+end
+
+local function requireCompiler(candidate: string, line: string)
+	local family, minimum = compilerFamily(candidate, line)
+	local resolved = line:match("(%d+%.%d+%.%d+)") or line:match("(%d+%.%d+)")
+	if resolved == nil then
+		lib.fail(
+			string.format("could not read the %s version from: %s (need C++17; tested: %s)", family, line, lib.tested)
+		)
+	end
+	if not lib.versionAtLeast(resolved, minimum) then
+		lib.fail(
+			string.format(
+				"%s %s is too old (need C++17: %s >= %s; tested: %s)",
+				family,
+				resolved,
+				family,
+				minimum,
+				lib.tested
+			)
+		)
+	end
 end
 
 local function build(upstream: string)
