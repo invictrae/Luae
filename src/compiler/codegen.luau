@@ -1,8 +1,9 @@
 local Builder = require("./builder")
+local ast = require("./ast")
 
 local codegen = {}
 
-function codegen.compile(tree: any, options: { debugLevel: number }): string
+function codegen.compile(tree: ast.CallNode, options: { debugLevel: number }): string
     local builder = Builder.new()
     local functionId = builder:beginFunction(0, true)
     builder:setFunctionLine(tree.line)

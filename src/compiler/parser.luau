@@ -2,7 +2,12 @@ local ast = require("./ast")
 
 local parser = {}
 
-function parser.parse(tokens: { any }): (any?, number?, string?)
+export type Diagnostic = {
+    line: number,
+    message: string,
+}
+
+function parser.parse(tokens: { any }): (ast.CallNode?, Diagnostic?)
     local position = 1
 
     local function peek()
@@ -17,13 +22,13 @@ function parser.parse(tokens: { any }): (any?, number?, string?)
 
     local name = peek()
     if name.kind ~= "name" then
-        return nil, name.line, "Expected statement"
+        return nil, { line = name.line, message = "Expected statement" }
     end
     advance()
 
     local open = peek()
     if open.kind ~= "symbol" or open.value ~= "(" then
-        return nil, name.line, "Incomplete statement: expected assignment or a function call"
+        return nil, { line = name.line, message = "Incomplete statement: expected assignment or a function call" }
     end
     advance()
 
@@ -33,7 +38,7 @@ function parser.parse(tokens: { any }): (any?, number?, string?)
         while true do
             local argument = peek()
             if argument.kind ~= "string" then
-                return nil, argument.line, "Expected a string argument"
+                return nil, { line = argument.line, message = "Expected a string argument" }
             end
             advance()
             arguments[#arguments + 1] = ast.string(argument.value, argument.line)
@@ -48,13 +53,13 @@ function parser.parse(tokens: { any }): (any?, number?, string?)
 
     local close = peek()
     if close.kind ~= "symbol" or close.value ~= ")" then
-        return nil, close.line, "Expected ')'"
+        return nil, { line = close.line, message = "Expected ')'" }
     end
     advance()
 
     local trailing = peek()
     if trailing.kind ~= "eof" then
-        return nil, trailing.line, "Expected end of file"
+        return nil, { line = trailing.line, message = "Expected end of file" }
     end
 
     return ast.call(name.value, arguments, name.line)
