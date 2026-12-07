@@ -1,4 +1,4 @@
-set shell := ["cmd", "/c"]
+set windows-shell := ["cmd", "/c"]
 
 default:
     @just --list
@@ -18,7 +18,7 @@ setup:
     lune setup
 
 run:
-    lune run src/main.luau
+    lune run src/init.luau
 
 watch:
     bacon
