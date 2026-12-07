@@ -54,18 +54,23 @@ local function writeWord(parts: { string }, value: number)
     )
 end
 
+local function spanBounds(lines: { number }, start: number, sizeCode: number, span: number): (number, number)
+    local minimum = math.huge
+    local maximum = -math.huge
+    for index = start, math.min(start + span - 1, sizeCode) do
+        minimum = math.min(minimum, lines[index])
+        maximum = math.max(maximum, lines[index])
+    end
+    return minimum, maximum
+end
+
 local function writeLineInfo(parts: { string }, lines: { number }, sizeCode: number)
     local span = 2 ^ 24
     local logSpan = 24
     while logSpan > 0 do
         local fits = true
         for start = 1, sizeCode, span do
-            local minimum = math.huge
-            local maximum = -math.huge
-            for index = start, math.min(start + span - 1, sizeCode) do
-                minimum = math.min(minimum, lines[index])
-                maximum = math.max(maximum, lines[index])
-            end
+            local minimum, maximum = spanBounds(lines, start, sizeCode, span)
             if maximum - minimum > 255 then
                 fits = false
                 break
@@ -83,10 +88,7 @@ local function writeLineInfo(parts: { string }, lines: { number }, sizeCode: num
     local previousDelta = 0
     local baselines = {}
     for start = 1, sizeCode, span do
-        local base = math.huge
-        for index = start, math.min(start + span - 1, sizeCode) do
-            base = math.min(base, lines[index])
-        end
+        local base = spanBounds(lines, start, sizeCode, span)
         baselines[#baselines + 1] = base
         for index = start, math.min(start + span - 1, sizeCode) do
             local delta = lines[index] - base
@@ -254,13 +256,7 @@ function Builder:endFunction(maxstack: number): number
     if self.current == nil then
         fail("endFunction called with no open function")
     end
-    checkInteger(maxstack, "maxstacksize", 0, MAX_STACK)
-    if maxstack < 1 then
-        fail("maxstacksize must be at least 1")
-    end
-    if #self.current.code >= MAX_INSTRUCTION then
-        fail("instruction count exceeds 1000000000")
-    end
+    checkInteger(maxstack, "maxstacksize", 1, MAX_STACK)
     self.current.maxstack = maxstack
     self.current.hasLineInfo = #self.current.code > 0
     for _, line in ipairs(self.current.lines) do

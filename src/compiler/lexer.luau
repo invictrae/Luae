@@ -28,7 +28,12 @@ local function isNameContinue(character: string): boolean
     return character:match("[A-Za-z0-9_]") ~= nil
 end
 
-function lexer.lex(source: string): ({ any }?, number?, string?)
+export type Diagnostic = {
+    line: number,
+    message: string,
+}
+
+function lexer.lex(source: string): ({ any }?, Diagnostic?)
     local tokens = {}
     local index = 1
     local line = 1
@@ -42,6 +47,9 @@ function lexer.lex(source: string): ({ any }?, number?, string?)
         elseif character == " " or character == "\t" or character == "\r" then
             index += 1
         elseif character == "-" and source:sub(index + 1, index + 1) == "-" then
+            if source:sub(index + 2, index + 2) == "[" then
+                return nil, { line = line, message = "Long comments are not supported" }
+            end
             local newline = source:find("\n", index, true)
             index = if newline then newline else length + 1
         elseif isNameStart(character) then
@@ -70,12 +78,12 @@ function lexer.lex(source: string): ({ any }?, number?, string?)
                     closed = true
                     break
                 elseif current == "\n" then
-                    return nil, startLine, "Unterminated string"
+                    return nil, { line = startLine, message = "Unterminated string" }
                 elseif current == "\\" then
                     parts[#parts + 1] = source:sub(start, index - 1)
                     local escaped = source:sub(index + 1, index + 1)
                     if escaped == "" then
-                        return nil, line, "Unterminated string"
+                        return nil, { line = line, message = "Unterminated string" }
                     elseif escaped == "z" then
                         index += 2
                         while index <= length do
@@ -96,7 +104,7 @@ function lexer.lex(source: string): ({ any }?, number?, string?)
                     elseif escaped == "x" then
                         local digits = source:sub(index + 2, index + 3)
                         if not digits:match("^%x%x$") then
-                            return nil, line, "Invalid escape sequence"
+                            return nil, { line = line, message = "Invalid escape sequence" }
                         end
                         parts[#parts + 1] = string.char(tonumber(digits, 16) :: number)
                         index += 4
@@ -104,7 +112,7 @@ function lexer.lex(source: string): ({ any }?, number?, string?)
                         local digits = source:sub(index + 1, index + 3):match("^%d%d?%d?") :: string
                         local value = tonumber(digits) :: number
                         if value > 255 then
-                            return nil, line, "Invalid escape sequence"
+                            return nil, { line = line, message = "Invalid escape sequence" }
                         end
                         parts[#parts + 1] = string.char(value)
                         index += 1 + #digits
@@ -112,7 +120,7 @@ function lexer.lex(source: string): ({ any }?, number?, string?)
                         parts[#parts + 1] = ESCAPES[escaped]
                         index += 2
                     else
-                        return nil, line, "Invalid escape sequence"
+                        return nil, { line = line, message = "Invalid escape sequence" }
                     end
                     start = index
                 else
@@ -120,7 +128,7 @@ function lexer.lex(source: string): ({ any }?, number?, string?)
                 end
             end
             if not closed then
-                return nil, startLine, "Unterminated string"
+                return nil, { line = startLine, message = "Unterminated string" }
             end
             tokens[#tokens + 1] = {
                 kind = "string",
@@ -135,7 +143,7 @@ function lexer.lex(source: string): ({ any }?, number?, string?)
             }
             index += 1
         else
-            return nil, line, string.format("Unexpected character '%s'", character)
+            return nil, { line = line, message = string.format("Unexpected character '%s'", character) }
         end
     end
 

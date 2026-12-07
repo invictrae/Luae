@@ -5,37 +5,47 @@ local Luae = require("../../src")
 
 local SOURCE = 'print("hello")'
 
-local function hex(blob: string): string
-    return (blob:gsub(".", function(byte)
+local function hex(moduleChunk: string): string
+    return (moduleChunk:gsub(".", function(byte)
         return string.format("%02x", string.byte(byte))
     end))
 end
 
-local function runBlob(blob: string): string
+local function runModuleChunk(moduleChunk: string): string
     local started, result = pcall(process.exec, "lune", {
         "run",
-        "tests/unit/helpers/load-blob.luau",
-        hex(blob),
+        "tests/unit/helpers/load-module-chunk.luau",
+        hex(moduleChunk),
     })
     assert(started, "could not start lune: " .. tostring(result))
-    assert(result.ok, string.format("blob failed with exit code %d:\n%s", result.code, result.stderr))
+    assert(result.ok, string.format("module chunk failed with exit code %d:\n%s", result.code, result.stderr))
     return result.stdout
 end
 
-local blob = assert(Luae.compile(SOURCE))
-assert(type(blob) == "string", "compile did not return a chunk")
-assert(blob:byte(1) == 14, "chunk does not start with bytecode version 14")
-assert(blob:byte(2) == 3, "chunk does not use type version 3")
-assert(Luae.compile(SOURCE) == blob, "compiling the same source twice is not deterministic")
-assert(Luae.compile(SOURCE, { optimizationLevel = 1, debugLevel = 1 }) == blob, "defaults are not O1/g1")
-assert(runBlob(blob):gsub("%s+$", "") == "hello", "the blob did not print hello")
+local moduleChunk = assert(Luae.compile(SOURCE))
+assert(type(moduleChunk) == "string", "compile did not return a module chunk")
+assert(moduleChunk:byte(1) == 14, "module chunk does not start with bytecode version 14")
+assert(moduleChunk:byte(2) == 3, "module chunk does not use type version 3")
+assert(Luae.compile(SOURCE) == moduleChunk, "compiling the same source twice is not deterministic")
+assert(Luae.compile(SOURCE, { optimizationLevel = 1, debugLevel = 1 }) == moduleChunk, "defaults are not O1/g1")
+assert(runModuleChunk(moduleChunk):gsub("%s+$", "") == "hello", "the module chunk did not print hello")
 
 local debugZero = assert(Luae.compile(SOURCE, { debugLevel = 0 }))
-assert(debugZero ~= blob, "debugLevel 0 produced the same chunk as debugLevel 1")
-assert(runBlob(debugZero):gsub("%s+$", "") == "hello", "the debugLevel 0 blob did not print hello")
+assert(debugZero ~= moduleChunk, "debugLevel 0 produced the same module chunk as debugLevel 1")
+assert(runModuleChunk(debugZero):gsub("%s+$", "") == "hello", "the debugLevel 0 module chunk did not print hello")
 
 local optimizationZero = assert(Luae.compile(SOURCE, { optimizationLevel = 0 }))
-assert(runBlob(optimizationZero):gsub("%s+$", "") == "hello", "the O0 blob did not print hello")
+assert(runModuleChunk(optimizationZero):gsub("%s+$", "") == "hello", "the O0 module chunk did not print hello")
+
+local multipleArguments = assert(Luae.compile('print("hello", "world") -- trailing comment'))
+assert(
+    runModuleChunk(multipleArguments):gsub("%s+$", "") == "hello world",
+    "the module chunk with two arguments did not print correctly"
+)
+
+local longComment, longCommentMessage = Luae.compile("--[[ hello ]]")
+assert(longComment == nil, "a long comment compiled")
+assert(longCommentMessage == "script:1: Long comments are not supported", tostring(longCommentMessage))
 
 local function rejects(name: string, value: any)
     local ok, message = pcall(Luae.compile, SOURCE, { [name] = value })

@@ -1,3 +1,4 @@
+-- Lune resolves an init.luau's relative requires from the directory above it.
 local codegen = require("./compiler/codegen")
 local lexer = require("./compiler/lexer")
 local parser = require("./compiler/parser")
@@ -31,7 +32,7 @@ local function validateOptions(options: any): { optimizationLevel: number, debug
     }
 end
 
-local function envelope(line: number, message: string): string
+local function withLocation(line: number, message: string): string
     return string.format("script:%d: %s", line, message)
 end
 
@@ -41,22 +42,22 @@ function compiler.compile(source: any, options: any): (string?, string?)
     end
     local settings = validateOptions(options)
 
-    local tokens, line, message = lexer.lex(source)
+    local tokens, lexError = lexer.lex(source)
     if tokens == nil then
-        return nil, envelope(line :: number, message :: string)
+        return nil, withLocation(lexError.line, lexError.message)
     end
 
-    local tree, parseLine, parseMessage = parser.parse(tokens)
+    local tree, parseError = parser.parse(tokens)
     if tree == nil then
-        return nil, envelope(parseLine :: number, parseMessage :: string)
+        return nil, withLocation(parseError.line, parseError.message)
     end
 
-    local ok, blob = pcall(codegen.compile, tree, settings)
+    local ok, chunk = pcall(codegen.compile, tree, settings)
     if not ok then
-        local reason = tostring(blob):gsub("^luae: ", "")
-        return nil, envelope(tree.line, reason)
+        local reason = tostring(chunk):gsub("^luae: ", "")
+        return nil, withLocation(tree.line, reason)
     end
-    return blob
+    return chunk
 end
 
 return compiler
