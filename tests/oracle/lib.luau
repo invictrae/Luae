@@ -6,7 +6,7 @@ local version = require("../../src/version")
 local lib = {}
 
 lib.pin = version.luau.commit
-lib.tag = "0.749"
+lib.tag = version.luau.version
 lib.remote = "https://github.com/luau-lang/luau.git"
 lib.defaultUpstream = "build/upstream-" .. lib.tag
 lib.tested = "CMake 4.4.4, Ninja 1.13.2, MinGW g++ 16.2.0 / MSVC 2022"
