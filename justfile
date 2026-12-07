@@ -20,6 +20,15 @@ check: fmt-check lint portability
 unit:
     lune run tests/unit
 
+oracle-fetch *args:
+    lune run tests/oracle/main.luau fetch {{args}}
+
+oracle-build *args:
+    lune run tests/oracle/main.luau build {{args}}
+
+oracle *args:
+    lune run tests/oracle/main.luau run {{args}}
+
 setup:
     lune setup
 
