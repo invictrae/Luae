@@ -3,6 +3,8 @@ local process = require("@lune/process")
 
 local lib = require("./lib")
 
+local CMAKE_MINIMUM = "3.25"
+
 local function removeInstruction(upstream: string): string
 	return string.format("remove %s and run `just oracle-fetch` again", upstream)
 end
@@ -114,27 +116,28 @@ local function compilerLine(path: string): string?
 	return commandLine(path, { "--version" })
 end
 
-local function cachedCompiler(upstream: string): string?
+local function cacheValue(upstream: string, key: string): string?
 	local cache = upstream .. "/build-oracle/CMakeCache.txt"
 	if not fs.isFile(cache) then
 		return nil
 	end
-	return fs.readFile(cache):match("CMAKE_CXX_COMPILER:[A-Z]+=([^\r\n]+)")
+	return fs.readFile(cache):match(key .. ":[A-Z]+=([^\r\n]+)")
 end
 
 local function build(upstream: string)
 	verifyHead(upstream)
 	verifyClean(upstream)
 
-	local cmake = toolVersion("cmake", "cmake", "CMake >= 3.25")
-	if not lib.versionAtLeast(cmake, "3.25") then
-		lib.fail(string.format("cmake %s is too old (need CMake >= 3.25; tested: %s)", cmake, lib.tested))
+	local cmake = toolVersion("cmake", "cmake", "CMake >= " .. CMAKE_MINIMUM)
+	if not lib.versionAtLeast(cmake, CMAKE_MINIMUM) then
+		lib.fail(string.format("cmake %s is too old (need CMake >= %s; tested: %s)", cmake, CMAKE_MINIMUM, lib.tested))
 	end
 	local ninja = toolVersion("ninja", "ninja", "Ninja")
-	local _, compilerDetected = findCompiler()
+	local compiler, compilerDetected = findCompiler()
 	if compilerDetected == nil then
 		lib.fail(string.format("C++ compiler not found (need C++17; tested: %s)", lib.tested))
 	end
+	requireCompiler(compiler :: string, compilerDetected)
 
 	print(string.format("oracle-build: cmake=%s ninja=%s compiler=%s", cmake, ninja, compilerDetected))
 
@@ -175,12 +178,15 @@ local function build(upstream: string)
 		lib.fail(string.format("build finished but %s is missing", binary))
 	end
 
-	local compiler = cachedCompiler(upstream)
-	local resolvedCompiler = if compiler ~= nil then compilerLine(compiler) else nil
+	local compilerPath = cacheValue(upstream, "CMAKE_CXX_COMPILER")
+	local resolvedCompiler = if compilerPath ~= nil then compilerLine(compilerPath) else nil
+	local makeProgram = cacheValue(upstream, "CMAKE_MAKE_PROGRAM")
+	local makeVersion = if makeProgram ~= nil then commandLine(makeProgram, { "--version" }) else nil
+	local pinnedNinja = (makeVersion and makeVersion:match("(%d+%.%d+%.%d+)")) or ninja
 	local pin = table.concat({
 		"commit=" .. lib.pin,
 		"cmake=" .. cmake,
-		"ninja=" .. ninja,
+		"ninja=" .. pinnedNinja,
 		"compiler=" .. (resolvedCompiler or compilerDetected :: string),
 		"timestamp=" .. os.date("!%Y-%m-%dT%H:%M:%SZ"),
 	}, "\n") .. "\n"
