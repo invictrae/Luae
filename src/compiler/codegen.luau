@@ -4,6 +4,7 @@ local bytecode = require("../bytecode")
 local codegen = {}
 
 local OP = bytecode.OP
+local CAPTURE = bytecode.CAPTURE
 
 local ARITHMETIC = {
     add = OP.ADD,
@@ -20,6 +21,17 @@ local UNARY = {
     minus = OP.MINUS,
     length = OP.LENGTH,
 }
+
+local function encodeHashSize(hashSize: number): number
+    if hashSize == 0 then
+        return 0
+    end
+    local log = 0
+    while 2 ^ log < hashSize do
+        log += 1
+    end
+    return log + 1
+end
 
 local function findContinueLine(statement: any): number?
     local kind = statement.kind
@@ -75,8 +87,103 @@ local function findLocalUse(expr: any, locals: { any: boolean }): any?
                 return found
             end
         end
+    elseif kind == "Table" then
+        for _, item in ipairs(expr.items) do
+            local found = item.key ~= nil and findLocalUse(item.key, locals) or nil
+            found = found or findLocalUse(item.value, locals)
+            if found ~= nil then
+                return found
+            end
+        end
     end
     return nil
+end
+
+local collectFunctions
+
+local function collectExpr(expr: any, out: { any })
+    if expr == nil then
+        return
+    end
+    local kind = expr.kind
+    if kind == "Function" then
+        for _, statement in ipairs(expr.body) do
+            collectFunctions(statement, out)
+        end
+        out[#out + 1] = expr
+    elseif kind == "Group" or kind == "Unary" then
+        collectExpr(expr.expr, out)
+    elseif kind == "Binary" then
+        collectExpr(expr.left, out)
+        collectExpr(expr.right, out)
+    elseif kind == "IfElse" then
+        collectExpr(expr.condition, out)
+        collectExpr(expr.thenExpr, out)
+        collectExpr(expr.elseExpr, out)
+    elseif kind == "Index" then
+        collectExpr(expr.base, out)
+        collectExpr(expr.key, out)
+    elseif kind == "IndexName" then
+        collectExpr(expr.base, out)
+    elseif kind == "Call" then
+        collectExpr(expr.callee, out)
+        for _, argument in ipairs(expr.args) do
+            collectExpr(argument, out)
+        end
+    elseif kind == "Table" then
+        for _, item in ipairs(expr.items) do
+            collectExpr(item.key, out)
+            collectExpr(item.value, out)
+        end
+    end
+end
+
+function collectFunctions(statement: any, out: { any })
+    local kind = statement.kind
+    if kind == "Local" or kind == "Assign" or kind == "Return" then
+        for _, value in ipairs(statement.values or {}) do
+            collectExpr(value, out)
+        end
+    elseif kind == "LocalFunction" then
+        collectExpr(statement.func, out)
+    elseif kind == "FunctionStat" then
+        collectExpr(statement.target, out)
+        collectExpr(statement.func, out)
+    elseif kind == "CompoundAssign" then
+        collectExpr(statement.var, out)
+        collectExpr(statement.value, out)
+    elseif kind == "CallStat" then
+        collectExpr(statement.expr, out)
+    elseif kind == "Do" then
+        for _, child in ipairs(statement.body) do
+            collectFunctions(child, out)
+        end
+    elseif kind == "If" then
+        collectExpr(statement.condition, out)
+        for _, child in ipairs(statement.thenBody) do
+            collectFunctions(child, out)
+        end
+        if statement.elseBody ~= nil then
+            collectFunctions(statement.elseBody, out)
+        end
+    elseif kind == "While" then
+        collectExpr(statement.condition, out)
+        for _, child in ipairs(statement.body) do
+            collectFunctions(child, out)
+        end
+    elseif kind == "Repeat" then
+        for _, child in ipairs(statement.body) do
+            collectFunctions(child, out)
+        end
+        collectExpr(statement.condition, out)
+    elseif kind == "For" then
+        collectExpr(statement.from, out)
+        collectExpr(statement.to, out)
+        collectExpr(statement.step, out)
+        for _, child in ipairs(statement.body) do
+            collectFunctions(child, out)
+        end
+    end
 end
 
 local Codegen = {}
@@ -91,6 +198,9 @@ function Codegen.new(options: { debugLevel: number }): any
         variables = {},
         captured = {},
         loops = {},
+        upvalues = {},
+        upvalueList = {},
+        functionInfo = {},
     }, Codegen)
 end
 
@@ -126,12 +236,22 @@ function Codegen:closeLocals(offset: number)
     if first == nil then
         return
     end
+    -- Captured registers stay tracked: a repeat loop closes the same register before its back jump and again after the loop.
     self.builder:emitABC(OP.CLOSEUPVALS, first, 0, 0)
-    for reg in pairs(self.captured) do
-        if reg >= offset then
-            self.captured[reg] = nil
-        end
+end
+
+function Codegen:addUpvalue(localVariable: any): number
+    local existing = self.upvalues[localVariable]
+    if existing ~= nil then
+        return existing
     end
+    local index = #self.upvalueList
+    if index >= 255 then
+        error("luae: out of upvalue registers", 0)
+    end
+    self.upvalueList[index + 1] = localVariable
+    self.upvalues[localVariable] = index
+    return index
 end
 
 function Codegen:compileBlock(body: { any })
@@ -238,20 +358,79 @@ function Codegen:compileIfElse(node: any, target: number)
     self.builder:patchJump(thenLabel, endLabel)
 end
 
-function Codegen:compileCall(node: any, target: number, targetCount: number)
-    local mark = self.regTop
-    local base = self:alloc(1 + #node.args)
-    self.regTop = base + 1
-    self:compileExpr(node.callee, base)
-    for index, argument in ipairs(node.args) do
-        self.regTop = base + 1 + index
-        self:compileExpr(argument, base + index)
+function Codegen:compileExprFunction(node: any, target: number)
+    local info = self.functionInfo[node]
+    if info == nil then
+        error("luae: function was not collected", 0)
     end
-    self.regTop = base + 1 + #node.args
-    self:emitLine(node)
-    self.builder:emitABC(OP.CALL, base, #node.args + 1, targetCount + 1)
-    for index = 1, targetCount do
-        self.builder:emitABC(OP.MOVE, target + index - 1, base + index - 1, 0)
+    local child = self.builder:addChildFunction(info.protoId)
+    self.builder:emitAD(OP.NEWCLOSURE, target, child)
+    for _, localVariable in ipairs(info.upvalues) do
+        local reg = self.variables[localVariable]
+        if reg ~= nil then
+            self.captured[reg] = true
+            self.builder:emitABC(OP.CAPTURE, CAPTURE.REF, reg, 0)
+        else
+            local index = self:addUpvalue(localVariable)
+            self.builder:emitABC(OP.CAPTURE, CAPTURE.UPVAL, index, 0)
+        end
+    end
+end
+
+function Codegen:compileCall(node: any, target: number, count: number, multret: boolean)
+    local mark = self.regTop
+    local methodCall = node.selfCall == true
+    local args = 1 + #node.args + (if methodCall then 1 else 0)
+    local total = math.max(args, count)
+    local base
+    if multret then
+        base = target
+        self.regTop = base
+        self:alloc(total)
+    else
+        base = self:alloc(total)
+    end
+    local argBase
+
+    if methodCall then
+        self.regTop = base + 2
+        self:compileExpr(node.callee.base, base + 1)
+        self:setLine(node.callee.indexLine)
+        self.builder:emitABC(OP.NAMECALL, base, base + 1, 0)
+        self.builder:emitAux(self.builder:addConstantString(node.callee.name))
+        argBase = base + 2
+    else
+        self.regTop = base + 1
+        self:compileExpr(node.callee, base)
+        argBase = base + 1
+    end
+
+    local multCall = false
+    for index, argument in ipairs(node.args) do
+        local slot = argBase + index - 1
+        if index == #node.args then
+            if self.regTop <= slot then
+                self.regTop = slot + 1
+            end
+            multCall = self:compileExprN(argument, slot, 0)
+        else
+            self.regTop = slot + 1
+            self:compileExpr(argument, slot)
+        end
+    end
+    self.regTop = argBase + #node.args
+
+    if methodCall then
+        self:setLine(node.callee.indexLine)
+    else
+        self:emitLine(node)
+    end
+    local params = if multCall then 0 else argBase - base + #node.args
+    self.builder:emitABC(OP.CALL, base, params, multret and 0 or count + 1)
+    if not multret then
+        for index = 1, count do
+            self.builder:emitABC(OP.MOVE, target + index - 1, base + index - 1, 0)
+        end
     end
     self.regTop = mark
 end
@@ -265,7 +444,7 @@ function Codegen:constantTruth(node: any): boolean?
     elseif kind == "Number" or kind == "String" then
         return true
     elseif kind == "Group" then
-        return self:constantTruth(node.expr)
+        return self.constantTruth(node.expr)
     end
     return nil
 end
@@ -338,6 +517,85 @@ function Codegen:compileConditionValue(node: any, target: number?, jumps: { numb
     self.regTop = mark
 end
 
+function Codegen:compileTable(node: any, target: number)
+    local arrayCount = 0
+    local hashCount = 0
+    for _, item in ipairs(node.items) do
+        if item.itemKind == "list" then
+            arrayCount += 1
+        else
+            hashCount += 1
+        end
+    end
+
+    self.builder:emitABC(OP.NEWTABLE, target, encodeHashSize(hashCount), 0)
+    self.builder:emitAux(arrayCount)
+
+    local mark = self.regTop
+    local chunkSize = math.min(16, arrayCount)
+    local chunk = 0
+    if chunkSize > 0 then
+        chunk = self:alloc(chunkSize)
+    end
+    local current = 0
+    local arrayIndex = 1
+
+    local function flush(multret: boolean)
+        if current == 0 then
+            return
+        end
+        self.builder:emitABC(OP.SETLIST, target, chunk, if multret then 0 else current + 1)
+        self.builder:emitAux(arrayIndex)
+        if not multret then
+            arrayIndex += current
+        end
+        current = 0
+    end
+
+    for index, item in ipairs(node.items) do
+        if item.itemKind == "list" then
+            local slot = chunk + current
+            local isLast = index == #node.items
+            if isLast then
+                local valueMark = self.regTop
+                local expanded = self:compileExprN(item.value, slot, 0)
+                self.regTop = valueMark
+                current += 1
+                flush(expanded)
+            else
+                self.regTop = slot + 1
+                self:compileExpr(item.value, slot)
+                current += 1
+                if current == chunkSize then
+                    flush(false)
+                end
+            end
+        else
+            flush(false)
+            local valueMark = self.regTop
+            if item.itemKind == "record" then
+                local value = self:compileExprAuto(item.value)
+                self:setLine(item.line)
+                self.builder:emitABC(OP.SETTABLEKS, value, target, 0)
+                self.builder:emitAux(self.builder:addConstantString(item.key.value))
+            else
+                local key = self:compileExprAuto(item.key)
+                local value = self:compileExprAuto(item.value)
+                self:setLine(item.line)
+                local number = item.key.kind == "Number" and item.key.value or nil
+                if number ~= nil and number >= 1 and number <= 256 and math.floor(number) == number then
+                    self.builder:emitABC(OP.SETTABLEN, value, target, number - 1)
+                else
+                    self.builder:emitABC(OP.SETTABLE, value, target, key)
+                end
+            end
+            self.regTop = valueMark
+        end
+    end
+
+    self.regTop = mark
+end
+
 function Codegen:compileExpr(node: any, target: number)
     self:emitLine(node)
     local kind = node.kind
@@ -353,13 +611,17 @@ function Codegen:compileExpr(node: any, target: number)
         builder:emitAD(OP.LOADK, target, builder:addConstantNumber(node.value))
     elseif kind == "String" then
         builder:emitAD(OP.LOADK, target, builder:addConstantString(node.value))
+    elseif kind == "Vararg" then
+        builder:emitABC(OP.GETVARARGS, target, 2, 0)
     elseif kind == "Local" then
         local reg = self.variables[node.localVar]
-        if reg == nil then
-            error("luae: unbound local " .. node.localVar.name, 0)
-        end
-        if reg ~= target then
-            builder:emitABC(OP.MOVE, target, reg, 0)
+        if reg ~= nil then
+            if reg ~= target then
+                builder:emitABC(OP.MOVE, target, reg, 0)
+            end
+        else
+            local index = self:addUpvalue(node.localVar)
+            builder:emitABC(OP.GETUPVAL, target, index, 0)
         end
     elseif kind == "Global" then
         builder:emitABC(OP.GETGLOBAL, target, 0, 0)
@@ -398,24 +660,70 @@ function Codegen:compileExpr(node: any, target: number)
         end
     elseif kind == "IfElse" then
         self:compileIfElse(node, target)
+    elseif kind == "Function" then
+        self:compileExprFunction(node, target)
+    elseif kind == "Table" then
+        self:compileTable(node, target)
     elseif kind == "Call" then
-        self:compileCall(node, target, 1)
+        self:compileCall(node, target, 1, false)
     else
         error("luae: unsupported expression " .. tostring(kind), 0)
     end
 end
 
+function Codegen:compileExprN(node: any, target: number, count: number): boolean
+    local mark = self.regTop
+    local multret = false
+    if count == 0 then
+        if node.kind == "Call" then
+            self.regTop = target
+            self:compileCall(node, target, 0, true)
+            multret = true
+        elseif node.kind == "Vararg" then
+            self.builder:emitABC(OP.GETVARARGS, target, 0, 0)
+            multret = true
+        else
+            self:compileExpr(node, target)
+        end
+    elseif node.kind == "Call" then
+        self:compileCall(node, target, count, false)
+    elseif node.kind == "Vararg" then
+        self.builder:emitABC(OP.GETVARARGS, target, count + 1, 0)
+    else
+        self:compileExpr(node, target)
+        for index = 2, count do
+            self.builder:emitABC(OP.LOADNIL, target + index - 1, 0, 0)
+        end
+    end
+    self.regTop = mark
+    return multret
+end
+
 function Codegen:compileExprList(base: number, count: number, values: { any })
-    local filled = math.min(#values, count)
-    for index = 1, filled do
-        self:compileExpr(values[index], base + index - 1)
+    local outer = self.regTop
+    local length = #values
+    if length == count then
+        for index = 1, length do
+            self:compileExpr(values[index], base + index - 1)
+        end
+    elseif length > count then
+        for index = 1, count do
+            self:compileExpr(values[index], base + index - 1)
+        end
+        for index = count + 1, length do
+            self:compileSideEffect(values[index])
+        end
+    elseif length > 0 then
+        for index = 1, length - 1 do
+            self:compileExpr(values[index], base + index - 1)
+        end
+        self:compileExprN(values[length], base + length - 1, count - (length - 1))
+    else
+        for index = 1, count do
+            self.builder:emitABC(OP.LOADNIL, base + index - 1, 0, 0)
+        end
     end
-    for index = filled + 1, #values do
-        self:compileSideEffect(values[index])
-    end
-    for index = #values + 1, count do
-        self.builder:emitABC(OP.LOADNIL, base + index - 1, 0, 0)
-    end
+    self.regTop = outer
 end
 
 function Codegen:compileSideEffect(node: any)
@@ -428,7 +736,12 @@ end
 function Codegen:compileLValue(node: any): any
     self:emitLine(node)
     if node.kind == "Local" then
-        return { kind = "local", reg = self.variables[node.localVar], line = node.line }
+        local reg = self.variables[node.localVar]
+        if reg ~= nil then
+            return { kind = "local", reg = reg, line = node.line }
+        end
+        local index = self:addUpvalue(node.localVar)
+        return { kind = "upvalue", index = index, line = node.line }
     elseif node.kind == "Global" then
         return { kind = "global", name = node.name, line = node.line }
     elseif node.kind == "IndexName" then
@@ -453,6 +766,8 @@ function Codegen:readValue(lvalue: any, target: number)
         if target ~= lvalue.reg then
             builder:emitABC(OP.MOVE, target, lvalue.reg, 0)
         end
+    elseif lvalue.kind == "upvalue" then
+        builder:emitABC(OP.GETUPVAL, target, lvalue.index, 0)
     elseif lvalue.kind == "global" then
         builder:emitABC(OP.GETGLOBAL, target, 0, 0)
         builder:emitAux(builder:addConstantString(lvalue.name))
@@ -471,6 +786,8 @@ function Codegen:assignValue(lvalue: any, source: number)
         if source ~= lvalue.reg then
             builder:emitABC(OP.MOVE, lvalue.reg, source, 0)
         end
+    elseif lvalue.kind == "upvalue" then
+        builder:emitABC(OP.SETUPVAL, source, lvalue.index, 0)
     elseif lvalue.kind == "global" then
         builder:emitABC(OP.SETGLOBAL, source, 0, 0)
         builder:emitAux(builder:addConstantString(lvalue.name))
@@ -528,6 +845,17 @@ function Codegen:compileStat(node: any)
         for index, localVariable in ipairs(node.vars) do
             self.variables[localVariable] = regs + index - 1
         end
+    elseif kind == "LocalFunction" then
+        local reg = self:alloc(1)
+        self.variables[node.localVar] = reg
+        self:compileExpr(node.func, reg)
+    elseif kind == "FunctionStat" then
+        local mark = self.regTop
+        local reg = self:alloc(1)
+        self:compileExpr(node.func, reg)
+        local lvalue = self:compileLValue(node.target)
+        self:assignValue(lvalue, reg)
+        self.regTop = mark
     elseif kind == "Assign" then
         local mark = self.regTop
         local lvalues = {}
@@ -566,7 +894,7 @@ function Codegen:compileStat(node: any)
         end
         self.regTop = mark
     elseif kind == "CallStat" then
-        self:compileCall(node.expr, 0, 0)
+        self:compileCall(node.expr, 0, 0, false)
     elseif kind == "Do" then
         self:compileBlock(node.body)
     elseif kind == "If" then
@@ -675,6 +1003,7 @@ function Codegen:compileStat(node: any)
         builder:emitABC(OP.MOVE, variableReg, regs + 2, 0)
         self.variables[node.var] = variableReg
         self:compileBlock(node.body)
+        self:closeLocals(loop.localOffset)
         local continueLabel = builder:emitLabel()
         local backLabel = builder:emitLabel()
         builder:emitAD(OP.FORNLOOP, regs, 0)
@@ -708,20 +1037,98 @@ function Codegen:compileStat(node: any)
     elseif kind == "Return" then
         local values = node.values or {}
         local mark = self.regTop
-        local regs = self:alloc(math.max(#values, 1))
-        for index, value in ipairs(values) do
-            self:compileExpr(value, regs + index - 1)
+        if #values == 0 then
+            self:closeLocals(0)
+            builder:emitABC(OP.RETURN, 0, 1, 0)
+        else
+            local regs = self:alloc(#values)
+            for index = 1, #values - 1 do
+                self:compileExpr(values[index], regs + index - 1)
+            end
+            local multret = self:compileExprN(values[#values], regs + #values - 1, 0)
+            self:closeLocals(0)
+            self:emitLine(node)
+            builder:emitABC(OP.RETURN, regs, if multret then 0 else #values + 1, 0)
         end
-        self:emitLine(node)
-        builder:emitABC(OP.RETURN, regs, #values + 1, 0)
-        self:closeLocals(0)
         self.regTop = mark
     else
         error("luae: unsupported statement " .. tostring(kind), 0)
     end
 end
 
+function Codegen:saveState(): any
+    return {
+        regTop = self.regTop,
+        maxRegTop = self.maxRegTop,
+        variables = self.variables,
+        captured = self.captured,
+        loops = self.loops,
+        upvalues = self.upvalues,
+        upvalueList = self.upvalueList,
+    }
+end
+
+function Codegen:restoreState(state: any)
+    self.regTop = state.regTop
+    self.maxRegTop = state.maxRegTop
+    self.variables = state.variables
+    self.captured = state.captured
+    self.loops = state.loops
+    self.upvalues = state.upvalues
+    self.upvalueList = state.upvalueList
+end
+
+function Codegen:resetFunctionState()
+    self.regTop = 0
+    self.maxRegTop = 0
+    self.variables = {}
+    self.captured = {}
+    self.loops = {}
+    self.upvalues = {}
+    self.upvalueList = {}
+end
+
+function Codegen:compileFunction(node: any)
+    local saved = self:saveState()
+    self:resetFunctionState()
+    local protoId = self.builder:beginFunction(#node.params, node.vararg)
+    self.builder:setFunctionLine(node.line)
+    self:emitLine(node)
+    if node.vararg then
+        self.builder:emitABC(OP.PREPVARARGS, #node.params, 0, 0)
+    end
+    if #node.params > 0 then
+        local args = self:alloc(#node.params)
+        for index, localVariable in ipairs(node.params) do
+            self.variables[localVariable] = args + index - 1
+        end
+    end
+    for _, statement in ipairs(node.body) do
+        self:compileStat(statement)
+    end
+    self:closeLocals(0)
+    self:emitLine(node)
+    self.builder:emitABC(OP.RETURN, 0, 1, 0)
+    local upvalues = self.upvalueList
+    self.builder:endFunction(math.max(self.maxRegTop, 1), #upvalues)
+    self:restoreState(saved)
+    self.functionInfo[node] = {
+        protoId = protoId,
+        upvalues = upvalues,
+    }
+end
+
 function Codegen:compileChunk(tree: any): string
+    local functions = {}
+    for _, statement in ipairs(tree.body) do
+        collectFunctions(statement, functions)
+    end
+    for _, node in ipairs(functions) do
+        self:compileFunction(node)
+    end
+
+    local saved = self:saveState()
+    self:resetFunctionState()
     local builder = self.builder
     local main = builder:beginFunction(0, true)
     builder:setFunctionLine(tree.line or 1)
@@ -730,8 +1137,11 @@ function Codegen:compileChunk(tree: any): string
     for _, statement in ipairs(tree.body) do
         self:compileStat(statement)
     end
+    self:closeLocals(0)
+    self:emitLine(tree)
     builder:emitABC(OP.RETURN, 0, 1, 0)
-    builder:endFunction(math.max(self.maxRegTop, 1))
+    builder:endFunction(math.max(self.maxRegTop, 1), 0)
+    self:restoreState(saved)
     return builder:finalize(main)
 end
 
