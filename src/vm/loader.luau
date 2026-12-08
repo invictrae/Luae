@@ -101,11 +101,45 @@ local OP_NAMES = {
 }
 
 local IMPLEMENTED = {
+    [2] = true,
+    [3] = true,
+    [4] = true,
     [5] = true,
+    [6] = true,
     [7] = true,
+    [8] = true,
+    [13] = true,
+    [14] = true,
+    [15] = true,
+    [16] = true,
+    [17] = true,
+    [18] = true,
     [21] = true,
     [22] = true,
+    [23] = true,
+    [24] = true,
+    [25] = true,
+    [26] = true,
+    [27] = true,
+    [28] = true,
+    [29] = true,
+    [30] = true,
+    [31] = true,
+    [32] = true,
+    [33] = true,
+    [34] = true,
+    [35] = true,
+    [36] = true,
+    [37] = true,
+    [38] = true,
+    [49] = true,
+    [50] = true,
+    [51] = true,
+    [52] = true,
+    [56] = true,
+    [57] = true,
     [65] = true,
+    [81] = true,
 }
 
 local function invalid(detail: string): never
@@ -150,9 +184,9 @@ local function validateCode(
             if kind ~= 0 and kind ~= 1 and kind ~= 2 and kind ~= 3 then
                 invalid("invalid constant for LOADK")
             end
-        elseif op == 7 then
+        elseif op == 7 or op == 8 or op == 15 or op == 16 then
             if pc == sizeCode then
-                invalid("missing GETGLOBAL aux")
+                invalid("missing " .. name .. " aux")
             end
             pc += 1
             local aux = code[pc]
@@ -160,7 +194,7 @@ local function validateCode(
                 invalid("constant index out of range")
             end
             if constantKinds[aux + 1] ~= 3 then
-                invalid("GETGLOBAL constant is not a string")
+                invalid(name .. " constant is not a string")
             end
         elseif op == 21 then
             if b > 0 and a + b - 1 >= maxStack then
@@ -179,6 +213,52 @@ local function validateCode(
             end
             if a ~= numParams then
                 invalid("PREPVARARGS does not match numparams")
+            end
+        end
+        if op == 3 then
+            if pc + 1 + c > sizeCode then
+                invalid("LOADB skip out of range")
+            end
+        elseif op >= 23 and op <= 26 then
+            local d = math.floor(word / 65536) % 65536
+            if d >= 32768 then
+                d -= 65536
+            end
+            local target = pc + 1 + d
+            if target < 1 or target > sizeCode then
+                invalid("jump target out of range")
+            end
+        elseif op >= 27 and op <= 32 then
+            if pc == sizeCode then
+                invalid("missing " .. name .. " aux")
+            end
+            if code[pc + 1] >= maxStack then
+                invalid("register out of range")
+            end
+            local d = math.floor(word / 65536) % 65536
+            if d >= 32768 then
+                d -= 65536
+            end
+            local target = pc + 1 + d
+            if target < 1 or target > sizeCode then
+                invalid("jump target out of range")
+            end
+            pc += 1
+        elseif op == 56 or op == 57 then
+            if a + 2 >= maxStack then
+                invalid("register out of range")
+            end
+            local d = math.floor(word / 65536) % 65536
+            if d >= 32768 then
+                d -= 65536
+            end
+            local target = pc + 1 + d
+            if target < 1 or target > sizeCode then
+                invalid("jump target out of range")
+            end
+        elseif op == 49 then
+            if b > c or c >= maxStack then
+                invalid("register out of range")
             end
         end
         pc += 1
