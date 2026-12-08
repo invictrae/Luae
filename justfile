@@ -15,7 +15,10 @@ lint:
 portability:
     lune run tests/checks/portability.luau
 
-check: fmt-check lint portability
+private-references:
+    lune run tests/checks/private-references.luau
+
+check: fmt-check lint portability private-references
 
 unit:
     lune run tests/unit
@@ -38,6 +41,9 @@ oracle *args:
 
 conformance *args:
     lune run tests/conformance/main.luau conformance {{args}}
+
+conformance-case file *args:
+    lune run tests/conformance/main.luau conformance --case {{file}} {{args}}
 
 conformance-o2 *args:
     lune run tests/conformance/main.luau o2 {{args}}
