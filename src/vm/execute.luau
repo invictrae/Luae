@@ -622,7 +622,11 @@ function runFrames(context: any): any
         elseif op == OP.SETTABLEN then
             setTable(context, registers[b], c + 1, registers[a])
         elseif op == OP.NEWTABLE then
-            registers[a] = context.adapter.raw.create(code[pc + 1])
+            local hint = code[pc + 1]
+            if hint > 67108864 then
+                raiseVm(context, errors.tableOverflow())
+            end
+            registers[a] = context.adapter.raw.create(hint)
             nextPc = pc + 2
         elseif op == OP.SETLIST then
             local table_ = registers[a]

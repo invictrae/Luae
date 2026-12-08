@@ -262,7 +262,8 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         return { n = 1, [1] = rawequal(args[1], args[2]) }
     end
 
-    local function tostringCallback(_vm: any, args: any): { any }
+    local function tostringCallback(vm: any, args: any): { any }
+        checkAny(vm, args, 1)
         local value = args[1]
         if value == nil then
             return { n = 1, [1] = "nil" }
