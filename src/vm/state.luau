@@ -74,6 +74,8 @@ function state.createState(adapterRecord: any, options: any): any
     local context = {
         adapter = adapter,
         mirror = mirror,
+        -- Closure metadata is reachable from each trampoline's upvalue, so weak values are safe.
+        closures = setmetatable({}, { __mode = "kv" }),
     }
 
     local function prepareEnvironment(scriptOptions: any): any
