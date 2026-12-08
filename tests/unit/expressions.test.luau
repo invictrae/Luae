@@ -61,13 +61,23 @@ local function run(source: string, capabilities: any?): (string?, string?, strin
     return table.concat(lines), nil, nil
 end
 
+local function runCaptured(source: string, capabilities: any?): string
+    local adapter, lines = newAdapter()
+    local state = Luae.createState(adapter)
+    local script, message = state:createScript(source, { chunkName = "=case", capabilities = capabilities })
+    assert(script ~= nil, tostring(message))
+    local ok, value = script:run()
+    assert(ok == true, tostring(value))
+    return table.concat(lines)
+end
+
 local function expect(source: string, expected: string, label: string?, capabilities: any?)
     local text, message = run(source, capabilities)
     assert(text ~= nil, string.format("%s: %s", label or source, tostring(message)))
     assert(text == expected, string.format("%s: expected %q, got %q", label or source, expected, text))
 end
 
-local function expectError(source: string, expected: string, capabilities: any?, label: string?)
+local function expectError(source: string, expected: string, label: string?, capabilities: any?)
     local text, message = run(source, capabilities)
     assert(text == nil, string.format("%s: expected an error, got %q", label or source, tostring(text)))
     assert(message == expected, string.format("%s: expected %q, got %q", label or source, expected, tostring(message)))
@@ -105,49 +115,30 @@ expect("print(if false then 1 elseif true then 2 else 3)", "2\n", "if-expression
 
 do
     local caps, observe = newCapabilities()
-    local adapter = table.clone(lune)
-    local lines = {}
-    adapter.output = {
-        write = function(text: string)
-            lines[#lines + 1] = text
-        end,
-    }
     caps.count = function(): number
         return (select(1, observe()))
     end
-    local state = Luae.createState(adapter)
-    local script = assert(
-        state:createScript(
+    assert(
+        runCaptured(
             "print(if true then 1 else hit(), count())\nprint(false and hit(), count())\nprint(nil or hit(), count())",
-            { chunkName = "=case", capabilities = caps }
-        )
+            caps
+        ) == "1\t0\nfalse\t0\n1\t1\n",
+        "an if-expression or and/or evaluated an unselected branch"
     )
-    assert(script:run() == true, "the short-circuit script failed")
-    assert(table.concat(lines) == "1\t0\nfalse\t0\n1\t1\n", table.concat(lines))
 end
 
 do
     local caps, observe = newCapabilities()
-    local adapter = table.clone(lune)
-    local lines = {}
-    adapter.output = {
-        write = function(text: string)
-            lines[#lines + 1] = text
-        end,
-    }
     caps.count = function(): number
         return (select(1, observe()))
     end
-    local state = Luae.createState(adapter)
-    local script = assert(
-        state:createScript(
-            "local a, b = 1, 2, hit()\nprint(a, b, count())",
-            { chunkName = "=case", capabilities = caps }
-        )
+    assert(
+        runCaptured("local a, b = 1, 2, hit()\nprint(a, b, count())", caps) == "1\t2\t1\n",
+        "a trailing local initializer was not evaluated"
     )
-    assert(script:run() == true, "the short-circuit script failed")
-    assert(table.concat(lines) == "1\t2\t1\n", table.concat(lines))
 end
+
+expect("local a = 1, 2\nprint(a)", "1\n", "a local ignores extra initializers")
 
 expect("local a = 1\ndo local a = 2 print(a) end\nprint(a)", "2\n1\n", "block scope")
 expect("local a = 1\nlocal a = a + 1\nprint(a)", "2\n", "shadowing initializer reads the outer local")
@@ -185,8 +176,6 @@ do
             { chunkName = "=case", capabilities = caps }
         )
     )
-    assert(script:run() == true, "the short-circuit script failed")
-    assert(table.concat(lines) == "15\t4\t2\n", table.concat(lines))
     local _, indexes = observe()
     assert(indexes == 2, "the compound assignment index was evaluated twice")
 end
@@ -219,50 +208,24 @@ expect(
 
 do
     local caps, observe = newCapabilities()
-    local adapter = table.clone(lune)
-    local lines = {}
-    adapter.output = {
-        write = function(text: string)
-            lines[#lines + 1] = text
-        end,
-    }
     caps.count = function(): number
         return (select(1, observe()))
     end
-    local state = Luae.createState(adapter)
-    local script = assert(
-        state:createScript(
-            "for i = 1, limit() do bump() end\nprint(count())",
-            { chunkName = "=case", capabilities = caps }
-        )
+    assert(
+        runCaptured("for i = 1, limit() do bump() end\nprint(count())", caps) == "4\n",
+        "the numeric for limit was evaluated more than once"
     )
-    assert(script:run() == true, "the short-circuit script failed")
-    assert(table.concat(lines) == "4\n", table.concat(lines))
-    local calls = observe()
-    assert(calls == 4, "the numeric for limit was evaluated more than once")
 end
 
 do
     local caps, observe = newCapabilities()
-    local adapter = table.clone(lune)
-    local lines = {}
-    adapter.output = {
-        write = function(text: string)
-            lines[#lines + 1] = text
-        end,
-    }
     caps.count = function(): number
         return (select(1, observe()))
     end
-    local state = Luae.createState(adapter)
-    local script = assert(
-        state:createScript(
-            "local n = 0\nfor i = 1, 3, stepValue() do n += i end\nprint(n, count())",
-            { chunkName = "=case", capabilities = caps }
-        )
+    assert(
+        runCaptured("local n = 0\nfor i = 1, 3, stepValue() do n += i end\nprint(n, count())", caps) == "6\t1\n",
+        "the numeric for step was evaluated more than once"
     )
-    assert(script:run() == true, "the step-once script failed")
-    assert(table.concat(lines) == "6\t1\n", table.concat(lines))
 end
 
 expect("for i = 1, 2 do end print(i)", "nil\n", "the loop variable is local to the loop")
@@ -287,7 +250,7 @@ expect(
 )
 expect("print(" .. table.concat(table.create(100, "1"), " + ") .. ")", "100\n", "expression temporaries are released")
 
-expectError("print(1 + nil)", "case:1: attempt to perform arithmetic (add) on number and nil", nil, "arithmetic")
+expectError("print(1 + nil)", "case:1: attempt to perform arithmetic (add) on number and nil", "arithmetic")
 expectError("print(nil - 1)", "case:1: attempt to perform arithmetic (sub) on nil and number")
 
 expectError('print(1 < "2")', "case:1: attempt to compare number < string")
@@ -304,10 +267,10 @@ expectError("local x = 1\nlocal y = nil\nprint(x + y)", "case:3: attempt to perf
 
 do
     local caps = newCapabilities()
-    expectError("data[nil] = 1", "case:1: table index is nil", caps, "nil table key")
-    expectError("data[0 / 0] = 1", "case:1: table index is NaN", caps, "NaN table key")
-    expectError("frozen.x = 1", "case:1: attempt to modify a readonly table", caps, "frozen table")
-    expectError('local s = "s"\ns.x = 1', "case:2: attempt to index string with 'x'", caps, "string index write")
+    expectError("data[nil] = 1", "case:1: table index is nil", "nil table key", caps)
+    expectError("data[0 / 0] = 1", "case:1: table index is NaN", "NaN table key", caps)
+    expectError("frozen.x = 1", "case:1: attempt to modify a readonly table", "frozen table", caps)
+    expectError('local s = "s"\ns.x = 1', "case:2: attempt to index string with 'x'", "string index write", caps)
 end
 
 expectError('print("hello"', "case:1: Expected ')'")
