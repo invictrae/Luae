@@ -19,9 +19,20 @@ function errors.shortSource(source: string): string
         return "..." .. value:sub(-252)
     end
     local newline = source:find("[\r\n]")
-    local head = if newline then source:sub(1, newline - 1) else source
-    if #head > 241 then
-        head = head:sub(1, 241) .. "..."
+    local head
+    local truncated = false
+    if newline then
+        head = source:sub(1, newline - 1)
+        truncated = true
+    else
+        head = source
+        if #head > 241 then
+            head = head:sub(1, 241)
+            truncated = true
+        end
+    end
+    if truncated then
+        head ..= "..."
     end
     return '[string "' .. head .. '"]'
 end
