@@ -51,9 +51,12 @@ function compiler.compile(source: any, options: any, shortSource: any): (string?
         return nil, withLocation(name, lexError.line, lexError.message)
     end
 
-    local tree, parseError = parser.parse(tokens)
-    if tree == nil then
-        return nil, withLocation(name, parseError.line, parseError.message)
+    local parsed, tree = pcall(parser.parse, tokens)
+    if not parsed then
+        if type(tree) == "table" and tree.line ~= nil then
+            return nil, withLocation(name, tree.line, tree.message)
+        end
+        error(tree, 0)
     end
 
     local ok, chunk = pcall(codegen.compile, tree, settings)

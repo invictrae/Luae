@@ -6,11 +6,46 @@ local MAX_INSTRUCTION = 1000000000
 local MAX_STACK = 255
 
 local OP = {
-    PREPVARARGS = 65,
+    LOADNIL = 2,
+    LOADB = 3,
+    LOADN = 4,
     LOADK = 5,
+    MOVE = 6,
     GETGLOBAL = 7,
+    SETGLOBAL = 8,
+    CLOSEUPVALS = 11,
+    GETTABLE = 13,
+    SETTABLE = 14,
+    GETTABLEKS = 15,
+    SETTABLEKS = 16,
+    GETTABLEN = 17,
+    SETTABLEN = 18,
     CALL = 21,
     RETURN = 22,
+    JUMP = 23,
+    JUMPBACK = 24,
+    JUMPIF = 25,
+    JUMPIFNOT = 26,
+    JUMPIFEQ = 27,
+    JUMPIFLE = 28,
+    JUMPIFLT = 29,
+    JUMPIFNOTEQ = 30,
+    JUMPIFNOTLE = 31,
+    JUMPIFNOTLT = 32,
+    ADD = 33,
+    SUB = 34,
+    MUL = 35,
+    DIV = 36,
+    MOD = 37,
+    POW = 38,
+    CONCAT = 49,
+    NOT = 50,
+    MINUS = 51,
+    LENGTH = 52,
+    FORNPREP = 56,
+    FORNLOOP = 57,
+    PREPVARARGS = 65,
+    IDIV = 81,
 }
 Builder.OP = OP
 
@@ -119,7 +154,9 @@ local function writeProto(parts: { string }, proto: any)
     writeVarInt(parts, #proto.constants)
     for _, constant in ipairs(proto.constants) do
         writeByte(parts, constant.tag)
-        if constant.tag == 3 then
+        if constant.tag == 2 then
+            parts[#parts + 1] = string.pack("<d", constant.value)
+        elseif constant.tag == 3 then
             writeVarInt(parts, constant.id)
         end
     end
@@ -250,6 +287,62 @@ function Builder:addConstantString(value: string): number
         id = self:addString(value),
     }
     return id
+end
+
+function Builder:addConstantNumber(value: number): number
+    if type(value) ~= "number" then
+        fail("constant value must be a number")
+    end
+    if self.current == nil then
+        fail("addConstantNumber called with no open function")
+    end
+    -- Numbers dedupe by raw bits, so 0 and -0 stay distinct.
+    local key = "n\0" .. string.pack("<d", value)
+    local id = self.current.constantIds[key]
+    if id ~= nil then
+        return id
+    end
+    if #self.current.constants >= MAX_CONSTANT then
+        fail("constant table exceeds 8388608 entries")
+    end
+    id = #self.current.constants
+    self.current.constantIds[key] = id
+    self.current.constants[#self.current.constants + 1] = {
+        tag = 2,
+        value = value,
+    }
+    return id
+end
+
+function Builder:emitLabel(): number
+    if self.current == nil then
+        fail("emitLabel called with no open function")
+    end
+    return #self.current.code
+end
+
+-- Labels are word indices, so a jump at label L targeting T has D = T - L - 1.
+function Builder:patchJump(label: number, target: number)
+    if self.current == nil then
+        fail("patchJump called with no open function")
+    end
+    checkInteger(label, "jump label", 0, #self.current.code - 1)
+    checkInteger(target, "jump target", 0, #self.current.code)
+    local d = target - label - 1
+    if d < -32768 or d > 32767 then
+        -- shortcut: oversize functions fail instead of using upstream long-jump trampolines, add them with ticket 45.
+        fail("jump offset out of range")
+    end
+    local word = self.current.code[label + 1]
+    local op = word % 256
+    local a = math.floor(word / 256) % 256
+    self.current.code[label + 1] = op + a * 256 + (if d < 0 then d + 65536 else d) * 65536
+end
+
+function Builder:patchJumps(labels: { number }, target: number)
+    for _, label in ipairs(labels) do
+        self:patchJump(label, target)
+    end
 end
 
 function Builder:endFunction(maxstack: number): number
