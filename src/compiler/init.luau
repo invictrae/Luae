@@ -67,6 +67,9 @@ function compiler.compile(source: any, options: any, shortSource: any): (string?
 
     local ok, chunk = pcall(codegen.compile, tree, settings)
     if not ok then
+        if type(chunk) == "table" and chunk.line ~= nil then
+            return nil, withLocation(name, chunk.line, chunk.message)
+        end
         local reason = tostring(chunk):gsub("^luae: ", "")
         return nil, withLocation(name, tree.line, reason)
     end

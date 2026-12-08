@@ -11,6 +11,7 @@ local OP = {
     MOVE = 6,
     GETGLOBAL = 7,
     SETGLOBAL = 8,
+    CLOSEUPVALS = 11,
     GETTABLE = 13,
     SETTABLE = 14,
     GETTABLEKS = 15,
@@ -207,14 +208,14 @@ local function setTable(context: any, base: any, key: any, value: any)
     if typeName(base) ~= "table" then
         indexError(context, base, key)
     end
+    if context.adapter.raw.isfrozen(base) then
+        fail(context, "attempt to modify a readonly table")
+    end
     if key == nil then
         fail(context, "table index is nil")
     end
     if type(key) == "number" and key ~= key then
         fail(context, "table index is NaN")
-    end
-    if context.adapter.raw.isfrozen(base) then
-        fail(context, "attempt to modify a readonly table")
     end
     context.adapter.raw.set(base, key, value)
 end
@@ -318,6 +319,9 @@ local function run(context: any): any
             local name = constants[code[pc + 1] + 1]
             context.adapter.raw.set(context.environment, name, registers[a])
             pc += 2
+        elseif op == OP.CLOSEUPVALS or op == OP.PREPVARARGS then
+            -- shortcut: CLOSEUPVALS has no cells and PREPVARARGS has no varargs until ticket 27.
+            pc += 1
         elseif op == OP.GETTABLE then
             registers[a] = getTable(context, registers[b], registers[c])
             pc += 1
@@ -435,8 +439,6 @@ local function run(context: any): any
             else
                 pc += 1
             end
-        elseif op == OP.PREPVARARGS then
-            pc += 1
         else
             error(string.format("%s:%d: unknown opcode %d", frame.source, frame.line or 0, op), 0)
         end

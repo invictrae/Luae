@@ -69,8 +69,8 @@ function ast.index(base: Expr, key: Expr, line: number): any
     return node("Index", line, { base = base, key = key })
 end
 
-function ast.indexName(base: Expr, name: string, line: number): any
-    return node("IndexName", line, { base = base, name = name })
+function ast.indexName(base: Expr, name: string, indexLine: number, line: number): any
+    return node("IndexName", line, { base = base, name = name, indexLine = indexLine })
 end
 
 function ast.call(callee: Expr, arguments: { Expr }, line: number): any

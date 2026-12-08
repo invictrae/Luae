@@ -97,6 +97,24 @@ local function cleanUnderscores(text: string): string
     return (text:gsub("_", ""))
 end
 
+local function encodeUtf8(code: number): string?
+    if code < 0x80 then
+        return string.char(code)
+    elseif code < 0x800 then
+        return string.char(0xC0 + math.floor(code / 64), 0x80 + code % 64)
+    elseif code < 0x10000 then
+        return string.char(0xE0 + math.floor(code / 4096), 0x80 + math.floor(code / 64) % 64, 0x80 + code % 64)
+    elseif code < 0x110000 then
+        return string.char(
+            0xF0 + math.floor(code / 262144),
+            0x80 + math.floor(code / 4096) % 64,
+            0x80 + math.floor(code / 64) % 64,
+            0x80 + code % 64
+        )
+    end
+    return nil
+end
+
 local function lexNumber(source: string, index: number, line: number): (number, number)
     local start = index
     local first = source:sub(index, index + 1)
@@ -208,6 +226,24 @@ local function lexQuotedString(source: string, index: number, line: number): (st
                 end
                 parts[#parts + 1] = string.char(tonumber(digits, 16) :: number)
                 index += 4
+            elseif escaped == "u" then
+                if source:sub(index + 2, index + 2) ~= "{" then
+                    malformed(line, "String literal contains malformed escape sequence")
+                end
+                local close = source:find("}", index + 3, true)
+                if close == nil then
+                    malformed(line, "String literal contains malformed escape sequence")
+                end
+                local digits = source:sub(index + 3, close - 1)
+                if digits == "" or #digits > 16 or not digits:match("^%x+$") then
+                    malformed(line, "String literal contains malformed escape sequence")
+                end
+                local encoded = encodeUtf8(tonumber(digits, 16) :: number)
+                if encoded == nil then
+                    malformed(line, "String literal contains malformed escape sequence")
+                end
+                parts[#parts + 1] = encoded
+                index = close + 1
             elseif escaped:match("%d") then
                 local digits = source:sub(index + 1, index + 3):match("^%d%d?%d?") :: string
                 local value = tonumber(digits) :: number
