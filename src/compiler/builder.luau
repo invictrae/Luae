@@ -97,7 +97,7 @@ end
 local function writeProto(parts: { string }, proto: any)
     writeByte(parts, proto.maxstack)
     writeByte(parts, proto.numparams)
-    writeByte(parts, 0)
+    writeByte(parts, proto.nups)
     writeByte(parts, if proto.isVararg then 1 else 0)
     writeByte(parts, 0)
     writeVarInt(parts, 0)
@@ -114,7 +114,10 @@ local function writeProto(parts: { string }, proto: any)
             writeVarInt(parts, constant.id)
         end
     end
-    writeVarInt(parts, 0)
+    writeVarInt(parts, #proto.children)
+    for _, child in ipairs(proto.children) do
+        writeVarInt(parts, child)
+    end
     writeVarInt(parts, proto.linedefined)
     writeVarInt(parts, 0)
     if proto.hasLineInfo then
@@ -163,6 +166,9 @@ function Builder:beginFunction(numparams: number, isVararg: boolean): number
         lines = {},
         constants = {},
         constantIds = {},
+        children = {},
+        childIds = {},
+        nups = 0,
         line = 0,
         linedefined = 0,
         maxstack = 0,
@@ -293,12 +299,31 @@ function Builder:patchJump(label: number, target: number)
     self.current.code[label + 1] = op + a * 256 + (if d < 0 then d + 65536 else d) * 65536
 end
 
-function Builder:endFunction(maxstack: number): number
+function Builder:addChildFunction(functionId: number): number
+    if self.current == nil then
+        fail("addChildFunction called with no open function")
+    end
+    checkInteger(functionId, "child function id", 0, #self.functions - 1)
+    local existing = self.current.childIds[functionId]
+    if existing ~= nil then
+        return existing
+    end
+    local index = #self.current.children
+    if index >= 32768 then
+        fail("child proto count exceeds 32768")
+    end
+    self.current.children[index + 1] = functionId
+    self.current.childIds[functionId] = index
+    return index
+end
+
+function Builder:endFunction(maxstack: number, numupvalues: number?): number
     if self.current == nil then
         fail("endFunction called with no open function")
     end
     checkInteger(maxstack, "maxstacksize", 1, bytecode.MAX_STACK)
     self.current.maxstack = maxstack
+    self.current.nups = checkByte(numupvalues or 0, "numupvalues")
     self.current.hasLineInfo = #self.current.code > 0
     for _, line in ipairs(self.current.lines) do
         if line <= 0 then
