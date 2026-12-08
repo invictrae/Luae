@@ -27,7 +27,15 @@ oracle-build *args:
     lune run tests/oracle/main.luau build {{args}}
 
 oracle *args:
-    lune run tests/oracle/main.luau run {{args}}
+    lune run tests/conformance/main.luau oracle {{args}}
+
+conformance *args:
+    lune run tests/conformance/main.luau conformance {{args}}
+
+conformance-o2 *args:
+    lune run tests/conformance/main.luau o2 {{args}}
+
+test: check unit conformance
 
 setup:
     lune setup
