@@ -95,6 +95,12 @@ assert(runModuleChunk(twoStatements):gsub("%s+$", "") == "one\ntwo", "two statem
 local controlFlow = assert(Luae.compile("local n = 0\nfor i = 1, 3 do n += i end\nprint(n)"))
 assert(runModuleChunk(controlFlow):gsub("%s+$", "") == "6", "control flow did not run under the host loader")
 
+local extraInitializer = assert(Luae.compile("local a = 1, 2\nprint(a)"))
+assert(
+    runModuleChunk(extraInitializer):gsub("%s+$", "") == "1",
+    "extra local initializers did not run under the host loader"
+)
+
 local function builderRejects(action: () -> ())
     local ok, message = pcall(action)
     assert(not ok, "the builder accepted an out-of-range emission")
