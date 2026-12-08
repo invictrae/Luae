@@ -793,6 +793,7 @@ function runFrames(context: any): any
                 for index = 1, count do
                     registers[a + 2 + index] = results[index]
                 end
+                registers[a + 2] = results[1]
                 if results[1] == nil then
                     nextPc = pc + 2
                 else
