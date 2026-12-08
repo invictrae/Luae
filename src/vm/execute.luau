@@ -623,6 +623,8 @@ end
 -- shortcut: a protected call nests one host runFrames; yielding across it needs protected frames.
 local function protectedCall(context: any, kind: string, callee: any, args: any, handler: any): any
     local depth = #context.frames
+    local savedCalls = context.calls
+    local savedBaseCalls = context.baseCalls
     local ok, value = xpcall(function()
         return invokeHostValue(context, callee, args)
     end, function(errorValue: any): any
@@ -656,6 +658,8 @@ local function protectedCall(context: any, kind: string, callee: any, args: any,
         results[2] = value
     end
     unwind(context, depth)
+    context.calls = savedCalls
+    context.baseCalls = savedBaseCalls
     return results
 end
 
@@ -670,6 +674,9 @@ local function createContext(vm: any, environment: any, chunkName: string): any
         chunkName = chunkName,
         frames = {},
         handlerDepth = 0,
+        -- Yieldability mirrors upstream nCcalls/baseCcalls; library calls into user code raise calls above baseCalls.
+        calls = 0,
+        baseCalls = 0,
     }
     context.raiseLibrary = function(body: string)
         raiseLibrary(context, body)
@@ -691,6 +698,15 @@ local function createContext(vm: any, environment: any, chunkName: string): any
     end
     context.getMetamethod = function(value: any, name: string): any
         return metamethod(context, value, name)
+    end
+    context.lessThan = function(left: any, right: any): boolean
+        return lessThan(context, left, right, false)
+    end
+    context.enterNonYieldable = function()
+        context.calls += 1
+    end
+    context.leaveNonYieldable = function()
+        context.calls -= 1
     end
     return context
 end

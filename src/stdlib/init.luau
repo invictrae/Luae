@@ -493,6 +493,142 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         return { n = 1, [1] = destination }
     end
 
+    local function sortCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "sort")
+        local count = raw.len(target)
+        if raw.isfrozen(target) then
+            vm.raiseUnlocated(errors.readonlyTable())
+        end
+        local comparator = nil
+        if args[2] ~= nil then
+            comparator = checkFunction(vm, args, 2, "sort")
+        end
+        if count > 1 then
+            local compareArgs = { n = 2 }
+            local function less(i: number, j: number): boolean
+                local left = raw.get(target, i)
+                local right = raw.get(target, j)
+                local result
+                vm.enterNonYieldable()
+                if comparator == nil then
+                    result = vm.lessThan(left, right)
+                else
+                    compareArgs[1] = left
+                    compareArgs[2] = right
+                    local value = vm.call(comparator, compareArgs)[1]
+                    result = value ~= nil and value ~= false
+                end
+                vm.leaveNonYieldable()
+                -- shortcut: host tables expose no array capacity, so a length change stands in for upstream's sizearray check.
+                if raw.len(target) ~= count then
+                    vm.raiseLibrary(errors.tableModifiedDuringSort())
+                end
+                return result
+            end
+            local function swap(i: number, j: number)
+                local temp = raw.get(target, i)
+                raw.set(target, i, raw.get(target, j))
+                raw.set(target, j, temp)
+            end
+            local function siftHeap(l: number, u: number, root: number)
+                local heapCount = u - l + 1
+                while root * 2 + 2 < heapCount do
+                    local left = root * 2 + 1
+                    local right = root * 2 + 2
+                    local nextRoot = root
+                    if less(l + nextRoot, l + left) then
+                        nextRoot = left
+                    end
+                    if less(l + nextRoot, l + right) then
+                        nextRoot = right
+                    end
+                    if nextRoot == root then
+                        break
+                    end
+                    swap(l + root, l + nextRoot)
+                    root = nextRoot
+                end
+                local lastLeft = root * 2 + 1
+                if lastLeft == heapCount - 1 and less(l + root, l + lastLeft) then
+                    swap(l + root, l + lastLeft)
+                end
+            end
+            local function heapSort(l: number, u: number)
+                local heapCount = u - l + 1
+                for root = math.floor(heapCount / 2) - 1, 0, -1 do
+                    siftHeap(l, u, root)
+                end
+                for index = heapCount - 1, 1, -1 do
+                    swap(l, l + index)
+                    siftHeap(l, l + index - 1, 0)
+                end
+            end
+            local sortRec
+            sortRec = function(l: number, u: number, limit: number)
+                while l < u do
+                    if limit == 0 then
+                        heapSort(l, u)
+                        return
+                    end
+                    if less(u, l) then
+                        swap(u, l)
+                    end
+                    if u - l == 1 then
+                        break
+                    end
+                    local middle = l + math.floor((u - l) / 2)
+                    if less(middle, l) then
+                        swap(middle, l)
+                    elseif less(u, middle) then
+                        swap(middle, u)
+                    end
+                    if u - l == 2 then
+                        break
+                    end
+                    local pivot = u - 1
+                    swap(middle, pivot)
+                    local i = l
+                    local j = pivot
+                    while true do
+                        while true do
+                            i += 1
+                            if not less(i, pivot) then
+                                break
+                            end
+                            if i >= u then
+                                vm.raiseLibrary(errors.invalidOrderFunction())
+                            end
+                        end
+                        while true do
+                            j -= 1
+                            if not less(pivot, j) then
+                                break
+                            end
+                            if j <= l then
+                                vm.raiseLibrary(errors.invalidOrderFunction())
+                            end
+                        end
+                        if j < i then
+                            break
+                        end
+                        swap(i, j)
+                    end
+                    swap(pivot, i)
+                    limit = math.floor(limit / 2) + math.floor(limit / 4)
+                    if i - l < u - i then
+                        sortRec(l, i - 1, limit)
+                        l = i + 1
+                    else
+                        sortRec(i + 1, u, limit)
+                        u = i - 1
+                    end
+                end
+            end
+            sortRec(1, count, count)
+        end
+        return { n = 0 }
+    end
+
     local function findCallback(vm: any, args: any): { any }
         local target = checkTable(vm, args, 1, "find")
         checkAny(vm, args, 2)
@@ -654,6 +790,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         insert = insertCallback,
         remove = removeCallback,
         move = moveCallback,
+        sort = sortCallback,
         find = findCallback,
         pack = packCallback,
         unpack = unpackCallback,
