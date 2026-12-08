@@ -66,8 +66,8 @@ function state.createState(adapterRecord: any, options: any): any
     local root, auxiliary = sandbox.createRoot(adapter)
     local builtinNames = setmetatable({}, { __mode = "k" })
     collectBuiltinNames(root, builtinNames, { [root] = true })
-    for value, name in auxiliary do
-        builtinNames[value] = name
+    for _, entry in auxiliary do
+        builtinNames[entry.value] = entry.name
     end
     local stringMetatable = {}
     local vectorMetatable = {}

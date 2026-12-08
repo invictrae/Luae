@@ -17,7 +17,7 @@ local function toInteger(value: any): number?
     return math.ceil(number)
 end
 
-function stdlib.create(adapter: any): ({ [string]: any }, { [any]: any })
+function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, value: any } })
     local raw = adapter.raw
 
     local function checkAny(vm: any, args: any, index: number)
@@ -450,7 +450,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { [any]: any })
         end
         local count = last - first + 1
         if count >= INT_MAX or args.n + count > MAX_UNPACK_RESULTS then
-            vm.raiseUnlocated(errors.tooManyUnpackResults())
+            vm.raiseLibrary(errors.tooManyUnpackResults())
         end
         local results = { n = count }
         for index = 1, count do
@@ -603,7 +603,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { [any]: any })
         unpack = tableLibrary.unpack,
     }
 
-    return root, { [inextCallback] = "" }
+    return root, { { name = "", value = inextCallback } }
 end
 
 return stdlib

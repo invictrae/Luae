@@ -255,22 +255,14 @@ local function markTableIteration(context: any, registers: { any }, base: number
 end
 
 -- shortcut: __iter and __call dispatch land with ticket 30's metamethods, so only functions and tables iterate.
-local function prepareGenericLoop(context: any, registers: { any }, base: number, mode: string)
-    if mode == "ipairs" and type(registers[base + 1]) == "table" and registers[base + 2] == 0 then
-        registers[base] = context.tableIterator
-        registers[base + 2] = 0
+local function prepareGenericLoop(context: any, registers: { any }, base: number)
+    local iterator = registers[base]
+    if type(iterator) == "table" then
+        markTableIteration(context, registers, base, iterator)
         return
     end
-    if mode == "next" and type(registers[base + 1]) == "table" and registers[base + 2] == nil then
-        markTableIteration(context, registers, base, registers[base + 1])
-        return
-    end
-    if mode == "general" and type(registers[base]) == "table" then
-        markTableIteration(context, registers, base, registers[base])
-        return
-    end
-    if type(registers[base]) ~= "function" then
-        raiseVm(context, errors.iterate(typeName(registers[base])))
+    if type(iterator) ~= "function" then
+        raiseVm(context, errors.iterate(typeName(iterator)))
     end
 end
 
@@ -749,40 +741,26 @@ function runFrames(context: any): any
                 nextPc = pc + 1 + decodeD(word)
             end
         elseif op == OP.FORGPREP then
-            prepareGenericLoop(context, registers, a, "general")
-            nextPc = pc + 1 + decodeD(word)
-        elseif op == OP.FORGPREP_NEXT then
-            prepareGenericLoop(context, registers, a, "next")
-            nextPc = pc + 1 + decodeD(word)
-        elseif op == OP.FORGPREP_INEXT then
-            prepareGenericLoop(context, registers, a, "ipairs")
+            prepareGenericLoop(context, registers, a)
             nextPc = pc + 1 + decodeD(word)
         elseif op == OP.FORGLOOP then
             local aux = code[pc + 1]
             local count = aux % 256
             local iterator = registers[a]
             if iterator == context.tableIterator then
-                local exit, key, value
-                if aux >= 2147483648 then
-                    local index = registers[a + 2] + 1
-                    value = context.adapter.raw.get(registers[a + 1], index)
-                    key = index
-                    exit = value == nil
-                else
-                    local state = registers[a + 1]
-                    local index = state.index
-                    repeat
-                        index += 1
-                        if index > #state.keys then
-                            exit = true
-                            break
-                        end
-                        key = state.keys[index]
-                        value = context.adapter.raw.get(state.target, key)
-                    until value ~= nil
-                    state.index = index
-                end
-                if exit then
+                local state = registers[a + 1]
+                local index = state.index
+                local key, value
+                repeat
+                    index += 1
+                    if index > #state.keys then
+                        break
+                    end
+                    key = state.keys[index]
+                    value = context.adapter.raw.get(state.target, key)
+                until value ~= nil
+                state.index = index
+                if value == nil then
                     nextPc = pc + 2
                 else
                     setGenericVariables(registers, a, count, key, value)
