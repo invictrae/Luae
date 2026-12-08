@@ -2,6 +2,7 @@ local process = require("@lune/process")
 
 local Builder = require("../../src/compiler/builder")
 local Luae = require("../../src")
+local bytecode = require("../../src/bytecode")
 
 local SOURCE = 'print("hello")'
 
@@ -110,10 +111,10 @@ end
 local builder = Builder.new()
 builder:beginFunction(0, false)
 builderRejects(function()
-    builder:emitABC(Builder.OP.LOADK, 256, 0, 0)
+    builder:emitABC(bytecode.OP.LOADK, 256, 0, 0)
 end)
 builderRejects(function()
-    builder:emitAD(Builder.OP.LOADK, 0, 32768)
+    builder:emitAD(bytecode.OP.LOADK, 0, 32768)
 end)
 builderRejects(function()
     builder:endFunction(256)

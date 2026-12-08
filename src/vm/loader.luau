@@ -1,158 +1,11 @@
+local bytecode = require("../bytecode")
 local loader = {}
 
-local VERSION = 14
-
-local OP_NAMES = {
-    [0] = "NOP",
-    [1] = "BREAK",
-    [2] = "LOADNIL",
-    [3] = "LOADB",
-    [4] = "LOADN",
-    [5] = "LOADK",
-    [6] = "MOVE",
-    [7] = "GETGLOBAL",
-    [8] = "SETGLOBAL",
-    [9] = "GETUPVAL",
-    [10] = "SETUPVAL",
-    [11] = "CLOSEUPVALS",
-    [12] = "GETIMPORT",
-    [13] = "GETTABLE",
-    [14] = "SETTABLE",
-    [15] = "GETTABLEKS",
-    [16] = "SETTABLEKS",
-    [17] = "GETTABLEN",
-    [18] = "SETTABLEN",
-    [19] = "NEWCLOSURE",
-    [20] = "NAMECALL",
-    [21] = "CALL",
-    [22] = "RETURN",
-    [23] = "JUMP",
-    [24] = "JUMPBACK",
-    [25] = "JUMPIF",
-    [26] = "JUMPIFNOT",
-    [27] = "JUMPIFEQ",
-    [28] = "JUMPIFLE",
-    [29] = "JUMPIFLT",
-    [30] = "JUMPIFNOTEQ",
-    [31] = "JUMPIFNOTLE",
-    [32] = "JUMPIFNOTLT",
-    [33] = "ADD",
-    [34] = "SUB",
-    [35] = "MUL",
-    [36] = "DIV",
-    [37] = "MOD",
-    [38] = "POW",
-    [39] = "ADDK",
-    [40] = "SUBK",
-    [41] = "MULK",
-    [42] = "DIVK",
-    [43] = "MODK",
-    [44] = "POWK",
-    [45] = "AND",
-    [46] = "OR",
-    [47] = "ANDK",
-    [48] = "ORK",
-    [49] = "CONCAT",
-    [50] = "NOT",
-    [51] = "MINUS",
-    [52] = "LENGTH",
-    [53] = "NEWTABLE",
-    [54] = "DUPTABLE",
-    [55] = "SETLIST",
-    [56] = "FORNPREP",
-    [57] = "FORNLOOP",
-    [58] = "FORGLOOP",
-    [59] = "FORGPREP_INEXT",
-    [60] = "FASTCALL3",
-    [61] = "FORGPREP_NEXT",
-    [62] = "NATIVECALL",
-    [63] = "GETVARARGS",
-    [64] = "DUPCLOSURE",
-    [65] = "PREPVARARGS",
-    [66] = "LOADKX",
-    [67] = "JUMPX",
-    [68] = "FASTCALL",
-    [69] = "COVERAGE",
-    [70] = "CAPTURE",
-    [71] = "SUBRK",
-    [72] = "DIVRK",
-    [73] = "FASTCALL1",
-    [74] = "FASTCALL2",
-    [75] = "FASTCALL2K",
-    [76] = "FORGPREP",
-    [77] = "JUMPXEQKNIL",
-    [78] = "JUMPXEQKB",
-    [79] = "JUMPXEQKN",
-    [80] = "JUMPXEQKS",
-    [81] = "IDIV",
-    [82] = "IDIVK",
-    [83] = "GETUDATAKS",
-    [84] = "SETUDATAKS",
-    [85] = "NAMECALLUDATA",
-    [86] = "NEWCLASSMEMBER",
-    [87] = "CALLFB",
-    [88] = "CMPPROTO",
-    [89] = "FASTPCALL",
-    [90] = "NEWCLASS",
-    [91] = "CONSTRUCT",
-    [92] = "FINCONSTRUCT",
-    [93] = "GETPRIVATEFIELD",
-    [94] = "SETPRIVATEFIELD",
-}
-
-local IMPLEMENTED = {
-    [2] = true,
-    [3] = true,
-    [4] = true,
-    [5] = true,
-    [6] = true,
-    [7] = true,
-    [8] = true,
-    [11] = true,
-    [13] = true,
-    [14] = true,
-    [15] = true,
-    [16] = true,
-    [17] = true,
-    [18] = true,
-    [21] = true,
-    [22] = true,
-    [23] = true,
-    [24] = true,
-    [25] = true,
-    [26] = true,
-    [27] = true,
-    [28] = true,
-    [29] = true,
-    [30] = true,
-    [31] = true,
-    [32] = true,
-    [33] = true,
-    [34] = true,
-    [35] = true,
-    [36] = true,
-    [37] = true,
-    [38] = true,
-    [49] = true,
-    [50] = true,
-    [51] = true,
-    [52] = true,
-    [56] = true,
-    [57] = true,
-    [65] = true,
-    [81] = true,
-}
+local OP = bytecode.OP
+local TAG = bytecode.CONSTANT_TAG
 
 local function invalid(detail: string): never
     error({ invalid = detail }, 0)
-end
-
-local function decodeD(word: number): number
-    local d = math.floor(word / 65536) % 65536
-    if d >= 32768 then
-        return d - 65536
-    end
-    return d
 end
 
 local function validateCode(
@@ -168,29 +21,30 @@ local function validateCode(
     while pc <= sizeCode do
         local word = code[pc]
         local op = word % 256
-        local name = OP_NAMES[op]
-        if name == nil then
+        local descriptor = bytecode.describe(op)
+        if descriptor == nil then
             invalid("invalid opcode " .. op)
         end
-        if not IMPLEMENTED[op] then
+        local name = descriptor.name
+        if not descriptor.implemented then
             invalid("unimplemented opcode " .. name)
         end
         local a = math.floor(word / 256) % 256
         local b = math.floor(word / 65536) % 256
         local c = math.floor(word / 16777216) % 256
-        if op ~= 65 and a >= maxStack then
+        if op ~= OP.PREPVARARGS and a >= maxStack then
             invalid("register out of range")
         end
-        if op == 5 then
-            local d = decodeD(word)
+        if op == OP.LOADK then
+            local d = bytecode.decodeD(word)
             if d < 0 or d >= sizeK then
                 invalid("constant index out of range")
             end
             local kind = constantKinds[d + 1]
-            if kind ~= 0 and kind ~= 1 and kind ~= 2 and kind ~= 3 then
+            if kind ~= TAG.NIL and kind ~= TAG.BOOLEAN and kind ~= TAG.NUMBER and kind ~= TAG.STRING then
                 invalid("invalid constant for LOADK")
             end
-        elseif op == 7 or op == 8 or op == 15 or op == 16 then
+        elseif op == OP.GETGLOBAL or op == OP.SETGLOBAL or op == OP.GETTABLEKS or op == OP.SETTABLEKS then
             if pc == sizeCode then
                 invalid("missing " .. name .. " aux")
             end
@@ -199,21 +53,21 @@ local function validateCode(
             if aux >= sizeK then
                 invalid("constant index out of range")
             end
-            if constantKinds[aux + 1] ~= 3 then
+            if constantKinds[aux + 1] ~= TAG.STRING then
                 invalid(name .. " constant is not a string")
             end
-        elseif op == 21 then
+        elseif op == OP.CALL then
             if b > 0 and a + b - 1 >= maxStack then
                 invalid("register out of range")
             end
             if c > 0 and a + c - 2 >= maxStack then
                 invalid("register out of range")
             end
-        elseif op == 22 then
+        elseif op == OP.RETURN then
             if b > 0 and a + b - 2 >= maxStack then
                 invalid("register out of range")
             end
-        elseif op == 65 then
+        elseif op == OP.PREPVARARGS then
             if pc ~= 1 then
                 invalid("PREPVARARGS is not the first instruction")
             end
@@ -221,50 +75,50 @@ local function validateCode(
                 invalid("PREPVARARGS does not match numparams")
             end
         end
-        if op == 3 then
+        if op == OP.LOADB then
             if pc + 1 + c > sizeCode then
                 invalid("LOADB skip out of range")
             end
-        elseif op >= 23 and op <= 26 then
-            local target = pc + 1 + decodeD(word)
+        elseif op >= OP.JUMP and op <= OP.JUMPIFNOT then
+            local target = pc + 1 + bytecode.decodeD(word)
             if target < 1 or target > sizeCode then
                 invalid("jump target out of range")
             end
-        elseif op >= 27 and op <= 32 then
+        elseif op >= OP.JUMPIFEQ and op <= OP.JUMPIFNOTLT then
             if pc == sizeCode then
                 invalid("missing " .. name .. " aux")
             end
             if code[pc + 1] >= maxStack then
                 invalid("register out of range")
             end
-            local target = pc + 1 + decodeD(word)
+            local target = pc + 1 + bytecode.decodeD(word)
             if target < 1 or target > sizeCode then
                 invalid("jump target out of range")
             end
             pc += 1
-        elseif op == 56 or op == 57 then
+        elseif op == OP.FORNPREP or op == OP.FORNLOOP then
             if a + 2 >= maxStack then
                 invalid("register out of range")
             end
-            local target = pc + 1 + decodeD(word)
+            local target = pc + 1 + bytecode.decodeD(word)
             if target < 1 or target > sizeCode then
                 invalid("jump target out of range")
             end
-        elseif op == 49 then
+        elseif op == OP.CONCAT then
             if b > c or c >= maxStack then
                 invalid("register out of range")
             end
         end
         pc += 1
     end
-    if code[sizeCode] % 256 ~= 22 then
+    if code[sizeCode] % 256 ~= OP.RETURN then
         invalid("proto does not end with RETURN")
     end
     if isVararg then
-        if code[1] % 256 ~= 65 then
+        if code[1] % 256 ~= OP.PREPVARARGS then
             invalid("vararg proto does not start with PREPVARARGS")
         end
-    elseif code[1] % 256 == 65 then
+    elseif code[1] % 256 == OP.PREPVARARGS then
         invalid("PREPVARARGS in a non-vararg proto")
     end
 end
@@ -335,7 +189,7 @@ local function parse(blob: string): any
     end
 
     local typeVersion = readByte("type version")
-    if typeVersion < 1 or typeVersion > 3 then
+    if typeVersion < bytecode.MIN_TYPE_VERSION or typeVersion > bytecode.MAX_TYPE_VERSION then
         invalid(string.format("unsupported type version %d", typeVersion))
     end
 
@@ -352,7 +206,7 @@ local function parse(blob: string): any
         return id >= 0 and id <= #strings
     end
 
-    if typeVersion == 3 then
+    if typeVersion == bytecode.TYPE_VERSION then
         while true do
             local index = readByte("userdata type remap")
             if index == 0 then
@@ -424,17 +278,17 @@ local function parse(blob: string): any
         for constantIndex = 1, sizeK do
             local tag = readByte("constant tag")
             constantKinds[constantIndex] = tag
-            if tag == 0 then
+            if tag == TAG.NIL then
                 constants[constantIndex] = nil
-            elseif tag == 1 then
+            elseif tag == TAG.BOOLEAN then
                 local value = readByte("boolean constant")
                 if value > 1 then
                     invalid("invalid boolean constant")
                 end
                 constants[constantIndex] = value == 1
-            elseif tag == 2 then
+            elseif tag == TAG.NUMBER then
                 constants[constantIndex] = readF64("number constant")
-            elseif tag == 3 then
+            elseif tag == TAG.STRING then
                 local id = readVarInt("string constant")
                 if not isValidStringId(id) or id == 0 then
                     invalid("invalid string id")
@@ -584,8 +438,8 @@ function loader.load(blob: any): (any?, string?)
         return nil, "luae: invalid module chunk: truncated header"
     end
     local version = blob:byte(1)
-    if version ~= VERSION then
-        return nil, string.format("luae: unsupported bytecode version %d (expected 14)", version)
+    if version ~= bytecode.VERSION then
+        return nil, string.format("luae: unsupported bytecode version %d (expected %d)", version, bytecode.VERSION)
     end
     local ok, result = pcall(parse, blob)
     if ok then

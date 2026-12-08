@@ -1,5 +1,6 @@
 local Builder = require("../../src/compiler/builder")
 local Luae = require("../../src")
+local bytecode = require("../../src/bytecode")
 local lune = require("../../src/hosts/lune")
 
 local function newAdapter(): (any, { string })
@@ -185,7 +186,7 @@ do
     local functionId = builder:beginFunction(0, false)
     builder:setFunctionLine(1)
     builder:emitABC(87, 0, 0, 0)
-    builder:emitABC(Builder.OP.RETURN, 0, 1, 0)
+    builder:emitABC(bytecode.OP.RETURN, 0, 1, 0)
     builder:endFunction(1)
     local blob = builder:finalize(functionId)
 
