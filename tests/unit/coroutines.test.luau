@@ -79,7 +79,7 @@ end)
 return coroutine.resume(self)
 ]],
     { true, "running", false, "cannot resume running coroutine", false, "cannot close running coroutine" },
-    "a coroutine sees itself running"
+    "a VM thread sees itself running"
 )
 
 expectResults(

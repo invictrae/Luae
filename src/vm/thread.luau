@@ -3,7 +3,7 @@ local execute = require("./execute")
 
 local thread = {}
 
--- A coroutine body reports back through a private sentinel so error objects never cross the host resume boundary.
+-- A thread body reports back through a private sentinel so error objects never cross the host resume boundary.
 local function finish(record: any, ok: boolean, results: any): ...any
     record.state = "dead"
     if not ok then
@@ -49,7 +49,9 @@ end
 local function register(record: any, body: () -> ...any): any
     local value = record.vm.adapter.thread.create(body)
     record.value = value
-    record.vm.threads[value] = record
+    if not record.main then
+        record.vm.threads[value] = record
+    end
     return value
 end
 
@@ -81,10 +83,7 @@ local function runFinalizers(vm: any, record: any, status: string, values: any):
     record.finalizers = {}
     local context = vm.current.context
     for index = #callbacks, 1, -1 do
-        local args = { n = values.n + 1, [1] = status }
-        for offset = 1, values.n do
-            args[offset + 1] = values[offset]
-        end
+        local args = packWithPrefix(status, values)
         local depth = #context.frames
         local ok, result = xpcall(function()
             return execute.invokeValue(context, callbacks[index], args)
@@ -233,9 +232,6 @@ function operations.addFinalizer(context: any, record: any, callback: any)
     if statusOf(context.vm, record) == "dead" then
         context.raiseUnlocated(errors.cannotRegisterFinalizerDead())
     end
-    if record.main then
-        context.raiseUnlocated(errors.cannotRegisterFinalizerMain())
-    end
     record.finalizers[#record.finalizers + 1] = callback
 end
 
@@ -248,10 +244,9 @@ function thread.run(vm: any, module: any, environment: any, chunkName: string, a
     execute.pushFrame(record.context, { proto = module.protos[module.main + 1] }, args, 0, -1, true)
     record.context.calls = 1
     record.context.baseCalls = 1
-    local value = vm.adapter.thread.create(function(): ...any
+    local value = register(record, function(): ...any
         return runMainBody(record)
     end)
-    record.value = value
     local previous = vm.current
     vm.current = record
     local raw = table.pack(vm.adapter.thread.resume(value))
@@ -260,7 +255,7 @@ function thread.run(vm: any, module: any, environment: any, chunkName: string, a
         return nil, raw[2], record.traceback
     end
     if raw[2] ~= record.done then
-        return nil, errors.coroutineYielded(), errors.hostTraceback(record.context.frames)
+        return nil, errors.threadYielded(), errors.hostTraceback(record.context.frames)
     end
     if raw[3] then
         return raw[4]

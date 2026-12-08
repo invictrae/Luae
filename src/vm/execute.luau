@@ -103,7 +103,7 @@ local function raiseLibrary(context: any, body: string): never
     error(text, 0)
 end
 
--- wrap rethrows at the immediate caller and prefixes only string errors with its location.
+-- wrap rethrows at the immediate caller and prefixes string and number errors with its location.
 local function raiseWrapped(context: any, value: any): never
     if type(value) == "string" or type(value) == "number" then
         local text = tostring(value)
