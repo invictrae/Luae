@@ -393,6 +393,49 @@ return r1[1], r1[2], r2[1], r2[2], r3[1], r3[2]
     "generator calls inherit yieldability"
 )
 
+-- host code that yields the VM thread directly still suspends it
+do
+    local adapter = table.clone(lune)
+    adapter.output = {
+        write = function() end,
+    }
+    local state = Luae.createState(adapter)
+    local source = [[
+local co = coroutine.create(function()
+  hostYield()
+  return "done"
+end)
+local ok, value = coroutine.resume(co)
+local status = coroutine.status(co)
+local ok2, value2 = coroutine.resume(co, "resumed")
+return ok, value, status, ok2, value2
+]]
+    local script, message = state:createScript(source, {
+        chunkName = "=case",
+        capabilities = {
+            hostYield = function()
+                coroutine.yield("host")
+            end,
+        },
+    })
+    assert(script ~= nil, tostring(message))
+    local packed = table.pack(script:run())
+    local expected = { true, "host", "suspended", true, "done" }
+    assert(packed.n == #expected + 1, string.format("host yield: expected %d results, got %d", #expected, packed.n - 1))
+    assert(packed[1] == true, "host yield: the script failed with " .. tostring(packed[2]))
+    for index = 1, #expected do
+        assert(
+            packed[index + 1] == expected[index],
+            string.format(
+                "host yield: result %d expected %s, got %s",
+                index,
+                tostring(expected[index]),
+                tostring(packed[index + 1])
+            )
+        )
+    end
+end
+
 -- a top-level yield is reported by the runner
 do
     local ok, value = runScript("coroutine.yield(1)\nreturn 2")
