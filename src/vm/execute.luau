@@ -288,7 +288,7 @@ local function checkStack(context: any)
     if count >= HARD_FRAMES then
         error(errors.errorInErrorHandling(), 0)
     end
-    if count >= MAX_FRAMES and context.handling == 0 then
+    if count >= MAX_FRAMES and context.handlerDepth == 0 then
         raiseVm(context, errors.stackOverflow())
     end
 end
@@ -335,7 +335,7 @@ local function pushFrame(
     args: any,
     returnA: number,
     returnCount: number,
-    boundary: boolean?
+    trampolineRoot: boolean?
 ): any
     checkStack(context)
     local proto = metadata.proto
@@ -368,7 +368,7 @@ local function pushFrame(
         caller = frames[#frames],
         returnA = returnA,
         returnCount = returnCount,
-        boundary = boundary == true,
+        trampolineRoot = trampolineRoot == true,
     }
     frames[#frames + 1] = frame
     return frame
@@ -379,7 +379,7 @@ local function finishReturn(context: any, results: any): any?
     local frame = frames[#frames]
     closeCells(frame, 0)
     frames[#frames] = nil
-    if frame.boundary or #frames == 0 then
+    if frame.trampolineRoot or #frames == 0 then
         return results
     end
     local caller = frames[#frames]
@@ -439,13 +439,13 @@ local function protectedCall(context: any, kind: string, callee: any, args: any,
     if kind == "xpcall" then
         local handlerArgs = { n = 1 }
         handlerArgs[1] = value
-        context.handling += 1
+        context.handlerDepth += 1
         local handlerOk, handlerValue = xpcall(function()
             return invokeHostValue(context, handler, handlerArgs)
         end, function(errorValue: any): any
             return errorValue
         end)
-        context.handling -= 1
+        context.handlerDepth -= 1
         results = { n = 2 }
         results[1] = false
         results[2] = if handlerOk then handlerValue[1] else errors.errorInErrorHandling()
@@ -467,7 +467,7 @@ local function createContext(vm: any, environment: any, chunkName: string): any
         environment = environment,
         chunkName = chunkName,
         frames = {},
-        handling = 0,
+        handlerDepth = 0,
     }
     context.raiseLibrary = function(body: string)
         raiseLibrary(context, body)
