@@ -119,7 +119,7 @@ local function writeProto(parts: { string }, proto: any)
         writeVarInt(parts, child)
     end
     writeVarInt(parts, proto.linedefined)
-    writeVarInt(parts, 0)
+    writeVarInt(parts, proto.debugNameId)
     if proto.hasLineInfo then
         writeByte(parts, 1)
         writeLineInfo(parts, proto.lines, #proto.code)
@@ -167,8 +167,10 @@ function Builder:beginFunction(numparams: number, isVararg: boolean): number
         constants = {},
         constantIds = {},
         children = {},
-        childIds = {},
+        childIndexById = {},
         nups = 0,
+        debugName = nil,
+        debugNameId = 0,
         line = 0,
         linedefined = 0,
         maxstack = 0,
@@ -184,6 +186,16 @@ function Builder:setFunctionLine(line: number)
         fail("setFunctionLine called with no open function")
     end
     self.current.linedefined = line
+end
+
+function Builder:setDebugFunctionName(name: string)
+    if type(name) ~= "string" then
+        fail("debug function name must be a string")
+    end
+    if self.current == nil then
+        fail("setDebugFunctionName called with no open function")
+    end
+    self.current.debugName = name
 end
 
 function Builder:setDebugLine(line: number)
@@ -304,7 +316,7 @@ function Builder:addChildFunction(functionId: number): number
         fail("addChildFunction called with no open function")
     end
     checkInteger(functionId, "child function id", 0, #self.functions - 1)
-    local existing = self.current.childIds[functionId]
+    local existing = self.current.childIndexById[functionId]
     if existing ~= nil then
         return existing
     end
@@ -313,7 +325,7 @@ function Builder:addChildFunction(functionId: number): number
         fail("child proto count exceeds 32768")
     end
     self.current.children[index + 1] = functionId
-    self.current.childIds[functionId] = index
+    self.current.childIndexById[functionId] = index
     return index
 end
 
@@ -330,6 +342,9 @@ function Builder:endFunction(maxstack: number, numupvalues: number?): number
             self.current.hasLineInfo = false
             break
         end
+    end
+    if self.current.debugName ~= nil then
+        self.current.debugNameId = self:addString(self.current.debugName)
     end
     local id = self.current.id
     self.current = nil
