@@ -296,6 +296,11 @@ expectOutput(
     "sort rejects a modifying comparator"
 )
 expectOutput(
+    "local a = {3, 1, 2}\nlocal ok = pcall(table.sort, a, function(x, y) a[3] = nil return (x or 0) < (y or 0) end)\nprint(ok)",
+    "true\n",
+    "sort allows in-range writes that do not grow the array"
+)
+expectOutput(
     "print(pcall(table.sort, table.freeze({2, 1})))",
     "false\tattempt to modify a readonly table\n",
     "sort rejects a frozen table"
