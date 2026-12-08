@@ -9,6 +9,7 @@ local CAPTURE = bytecode.CAPTURE
 local decodeD = bytecode.decodeD
 
 local MAX_FRAMES = 20000
+local HARD_FRAMES = MAX_FRAMES + math.floor(MAX_FRAMES / 8)
 
 local ARITHMETIC = {
     [OP.ADD] = {
@@ -62,33 +63,47 @@ local function lineAt(proto: any, pc: number): number
     return proto.lines[pc] or 0
 end
 
-local function renderTraceback(frames: { any }): string
-    local parts = table.create(#frames)
-    for index = #frames, 1, -1 do
-        local frame = frames[index]
-        local text = frame.source
-        if frame.line > 0 then
-            text ..= ":" .. frame.line
-        end
-        if frame.name ~= nil and frame.name ~= "" then
-            text ..= " function " .. frame.name
-        end
-        parts[#parts + 1] = text .. "\n"
-    end
-    return table.concat(parts)
-end
-
-local function fail(context: any, message: string): never
-    local frame = context.frames[#context.frames]
-    error(string.format("%s:%d: %s", frame.source, frame.line or 0, message), 0)
-end
-
 local function truthy(value: any): boolean
     return value ~= nil and value ~= false
 end
 
 local function typeName(value: any): string
     return type(value)
+end
+
+local function raiseVm(context: any, body: string): never
+    local text = errors.truncate(body)
+    local frame = context.frames[#context.frames]
+    if frame ~= nil and frame.kind == "lua" then
+        text = string.format("%s:%d: %s", frame.source, frame.line or 0, text)
+    end
+    error(text, 0)
+end
+
+local function raiseLibrary(context: any, body: string): never
+    local frames = context.frames
+    local index = #frames
+    if index > 0 and frames[index].kind == "c" then
+        index -= 1
+    end
+    local frame = frames[index]
+    local text = errors.truncate(body)
+    if frame ~= nil and frame.kind == "lua" and (frame.line or 0) > 0 then
+        text = string.format("%s:%d: %s", frame.source, frame.line, text)
+    end
+    error(text, 0)
+end
+
+local function raiseErrorValue(context: any, value: any, level: number): never
+    if level > 0 and (type(value) == "string" or type(value) == "number") then
+        local text = tostring(value)
+        local target = context.frames[#context.frames - level]
+        if target ~= nil and target.kind == "lua" and (target.line or 0) > 0 then
+            text = string.format("%s:%d: %s", target.source, target.line, text)
+        end
+        value = text
+    end
+    error(value, 0)
 end
 
 local function toNumber(value: any): number?
@@ -107,15 +122,7 @@ local function arithmetic(context: any, left: any, right: any, operation: any)
     if first ~= nil and second ~= nil then
         return operation.apply(first, second)
     end
-    local firstType = typeName(left)
-    local secondType = typeName(right)
-    if firstType == secondType then
-        fail(context, string.format("attempt to perform arithmetic (%s) on %s", operation.name, firstType))
-    end
-    fail(
-        context,
-        string.format("attempt to perform arithmetic (%s) on %s and %s", operation.name, firstType, secondType)
-    )
+    raiseVm(context, errors.arithmetic(operation.name, typeName(left), typeName(right)))
 end
 
 local function negate(context: any, value: any): number
@@ -123,7 +130,7 @@ local function negate(context: any, value: any): number
     if number ~= nil then
         return -number
     end
-    fail(context, "attempt to perform arithmetic (unm) on " .. typeName(value))
+    raiseVm(context, errors.negate(typeName(value)))
 end
 
 local function lessThan(context: any, left: any, right: any, inclusive: boolean): boolean
@@ -135,7 +142,7 @@ local function lessThan(context: any, left: any, right: any, inclusive: boolean)
     if leftType == "string" and rightType == "string" then
         return if inclusive then left <= right else left < right
     end
-    fail(context, string.format("attempt to compare %s %s %s", leftType, if inclusive then "<=" else "<", rightType))
+    raiseVm(context, errors.compare(leftType, if inclusive then "<=" else "<", rightType))
 end
 
 local function equal(left: any, right: any): boolean
@@ -146,11 +153,7 @@ local function equal(left: any, right: any): boolean
 end
 
 local function indexError(context: any, base: any, key: any): never
-    local baseType = typeName(base)
-    if type(key) == "string" and #key <= 64 then
-        fail(context, string.format("attempt to index %s with '%s'", baseType, key))
-    end
-    fail(context, string.format("attempt to index %s with %s", baseType, typeName(key)))
+    raiseVm(context, errors.index(typeName(base), key))
 end
 
 local function getTable(context: any, base: any, key: any): any
@@ -173,13 +176,13 @@ local function setTable(context: any, base: any, key: any, value: any)
         indexError(context, base, key)
     end
     if context.adapter.raw.isfrozen(base) then
-        fail(context, "attempt to modify a readonly table")
+        raiseVm(context, errors.readonlyTable())
     end
     if key == nil then
-        fail(context, "table index is nil")
+        raiseVm(context, errors.tableIndexNil())
     end
     if type(key) == "number" and key ~= key then
-        fail(context, "table index is NaN")
+        raiseVm(context, errors.tableIndexNaN())
     end
     context.adapter.raw.set(base, key, value)
 end
@@ -192,7 +195,7 @@ local function lengthOf(context: any, value: any): number
     if valueType == "string" then
         return #value
     end
-    fail(context, "attempt to get length of a " .. valueType .. " value")
+    raiseVm(context, errors.length(valueType))
 end
 
 local function concatenate(context: any, left: any, right: any): string
@@ -211,7 +214,7 @@ local function concatenate(context: any, left: any, right: any): string
     if leftText ~= nil and rightText ~= nil then
         return leftText .. rightText
     end
-    fail(context, string.format("attempt to concatenate %s with %s", typeName(left), typeName(right)))
+    raiseVm(context, errors.concatenate(typeName(left), typeName(right)))
 end
 
 local function prepareForNumbers(context: any, registers: { any }, base: number)
@@ -220,17 +223,17 @@ local function prepareForNumbers(context: any, registers: { any }, base: number)
     local initial = registers[base + 2]
     local converted = toNumber(initial)
     if converted == nil then
-        fail(context, "invalid 'for' initial value (number expected, got " .. typeName(initial) .. ")")
+        raiseVm(context, errors.forValue("initial value", typeName(initial)))
     end
     registers[base + 2] = converted
     converted = toNumber(limit)
     if converted == nil then
-        fail(context, "invalid 'for' limit (number expected, got " .. typeName(limit) .. ")")
+        raiseVm(context, errors.forValue("limit", typeName(limit)))
     end
     registers[base] = converted
     converted = toNumber(step)
     if converted == nil then
-        fail(context, "invalid 'for' step (number expected, got " .. typeName(step) .. ")")
+        raiseVm(context, errors.forValue("step", typeName(step)))
     end
     registers[base + 1] = converted
 end
@@ -280,6 +283,39 @@ end
 local runFrames
 local invokeClosure
 
+local function checkStack(context: any)
+    local count = #context.frames
+    if count >= HARD_FRAMES then
+        error(errors.errorInErrorHandling(), 0)
+    end
+    if count >= MAX_FRAMES and context.handling == 0 then
+        raiseVm(context, errors.stackOverflow())
+    end
+end
+
+local function pushCFrame(context: any, name: string?): any
+    checkStack(context)
+    local frame = {
+        kind = "c",
+        source = "[C]",
+        line = -1,
+        name = name,
+    }
+    context.frames[#context.frames + 1] = frame
+    return frame
+end
+
+local function unwind(context: any, depth: number)
+    local frames = context.frames
+    for index = #frames, depth + 1, -1 do
+        local frame = frames[index]
+        if frame.cells ~= nil then
+            closeCells(frame, 0)
+        end
+        frames[index] = nil
+    end
+end
+
 local function makeClosure(context: any, proto: any, upvalues: { any }): any
     local metadata = {
         proto = proto,
@@ -293,12 +329,17 @@ local function makeClosure(context: any, proto: any, upvalues: { any }): any
     return trampoline
 end
 
-local function pushFrame(context: any, metadata: any, args: any, returnA: number, returnCount: number): any
+local function pushFrame(
+    context: any,
+    metadata: any,
+    args: any,
+    returnA: number,
+    returnCount: number,
+    boundary: boolean?
+): any
+    checkStack(context)
     local proto = metadata.proto
     local frames = context.frames
-    if #frames >= MAX_FRAMES then
-        fail(context, "stack overflow")
-    end
     local registers = table.create(proto.maxStack)
     local count = args.n or 0
     local params = math.min(count, proto.numParams)
@@ -313,6 +354,7 @@ local function pushFrame(context: any, metadata: any, args: any, returnA: number
         end
     end
     local frame = {
+        kind = "lua",
         proto = proto,
         closure = metadata.closure or nil,
         pc = 1,
@@ -326,6 +368,7 @@ local function pushFrame(context: any, metadata: any, args: any, returnA: number
         caller = frames[#frames],
         returnA = returnA,
         returnCount = returnCount,
+        boundary = boundary == true,
     }
     frames[#frames + 1] = frame
     return frame
@@ -336,7 +379,7 @@ local function finishReturn(context: any, results: any): any?
     local frame = frames[#frames]
     closeCells(frame, 0)
     frames[#frames] = nil
-    if #frames == 0 then
+    if frame.boundary or #frames == 0 then
         return results
     end
     local caller = frames[#frames]
@@ -355,31 +398,103 @@ local function finishReturn(context: any, results: any): any?
     return nil
 end
 
-local function callValue(context: any, callee: any, base: number, argc: number, nresults: number, frame: any)
+local function invokeHostValue(context: any, callee: any, args: any): any
     local metadata = context.closures[callee]
     if metadata ~= nil then
-        local args = { n = argc }
-        for index = 1, argc do
-            args[index] = frame.registers[base + index]
-        end
-        pushFrame(context, metadata, args, base, nresults)
-        return
+        pushFrame(context, metadata, args, 0, -1, true)
+        return runFrames(context)
     end
     if type(callee) ~= "function" then
-        fail(context, "attempt to call a " .. typeName(callee) .. " value")
+        raiseVm(context, errors.call(typeName(callee)))
     end
-    local arguments = table.pack(table.unpack(frame.registers, base + 1, base + argc))
-    local ok, results = xpcall(function()
-        return table.pack(callee(table.unpack(arguments, 1, arguments.n)))
-    end, function(value)
-        return value
+    local name = context.builtinNames[callee]
+    pushCFrame(context, name)
+    local results
+    if name ~= nil then
+        results = callee(context, args)
+    else
+        results = table.pack(callee(table.unpack(args, 1, args.n)))
+    end
+    context.frames[#context.frames] = nil
+    return results
+end
+
+local function callPacked(context: any, callee: any, args: any): any
+    return invokeHostValue(context, callee, args)
+end
+
+local function protectedCall(context: any, kind: string, callee: any, args: any, handler: any): any
+    local depth = #context.frames
+    local ok, value = xpcall(function()
+        return callPacked(context, callee, args)
+    end, function(errorValue: any): any
+        return errorValue
     end)
-    if not ok then
-        if type(results) == "string" then
-            error(string.format("%s:%d: %s", frame.source, frame.line or 0, results), 0)
+    if ok then
+        local results = { n = value.n + 1 }
+        results[1] = true
+        for index = 1, value.n do
+            results[index + 1] = value[index]
         end
-        error(results, 0)
+        return results
     end
+    local results
+    if kind == "xpcall" then
+        local handlerArgs = { n = 1 }
+        handlerArgs[1] = value
+        context.handling += 1
+        local handlerOk, handlerValue = xpcall(function()
+            return callPacked(context, handler, handlerArgs)
+        end, function(errorValue: any): any
+            return errorValue
+        end)
+        context.handling -= 1
+        results = { n = 2 }
+        results[1] = false
+        results[2] = if handlerOk then handlerValue[1] else errors.errorInErrorHandling()
+    else
+        results = { n = 2 }
+        results[1] = false
+        results[2] = value
+    end
+    unwind(context, depth)
+    return results
+end
+
+local function createContext(vm: any, environment: any, chunkName: string): any
+    local context = {
+        adapter = vm.adapter,
+        mirror = vm.mirror,
+        closures = vm.closures,
+        builtinNames = vm.builtinNames,
+        environment = environment,
+        chunkName = chunkName,
+        frames = {},
+        handling = 0,
+    }
+    context.raiseLibrary = function(body: string)
+        raiseLibrary(context, body)
+    end
+    context.raiseError = function(value: any, level: number)
+        raiseErrorValue(context, value, level)
+    end
+    context.protectedCall = function(kind: string, callee: any, args: any, handler: any): any
+        return protectedCall(context, kind, callee, args, handler)
+    end
+    return context
+end
+
+local function callValue(context: any, callee: any, base: number, argc: number, nresults: number, frame: any)
+    local args = { n = argc }
+    for index = 1, argc do
+        args[index] = frame.registers[base + index]
+    end
+    local metadata = context.closures[callee]
+    if metadata ~= nil then
+        pushFrame(context, metadata, args, base, nresults, false)
+        return
+    end
+    local results = invokeHostValue(context, callee, args)
     if nresults < 0 then
         for index = 1, results.n do
             frame.registers[base + index - 1] = results[index]
@@ -501,7 +616,7 @@ function runFrames(context: any): any
             local object = registers[b]
             local method = getTable(context, object, name)
             if method == nil then
-                fail(context, string.format("attempt to call missing method '%s' of %s", name, typeName(object)))
+                raiseVm(context, errors.missingMethod(name, typeName(object)))
             end
             registers[a] = method
             registers[a + 1] = object
@@ -588,7 +703,7 @@ function runFrames(context: any): any
             -- PREPVARARGS carries no work and captures are consumed by NEWCLOSURE.
             nextPc = pc + 1
         else
-            error(string.format("%s:%d: unknown opcode %d", frame.source, frame.line or 0, op), 0)
+            error(string.format("luae: unknown opcode %d", op), 0)
         end
 
         frame.pc = nextPc
@@ -597,24 +712,15 @@ function runFrames(context: any): any
 end
 
 function invokeClosure(context: any, metadata: any, args: any): ...any
-    local subcontext = {
-        adapter = context.adapter,
-        mirror = context.mirror,
-        environment = context.environment,
-        chunkName = context.chunkName,
-        closures = context.closures,
-        frames = {},
-    }
-    pushFrame(subcontext, metadata, args, 0, -1)
+    local depth = #context.frames
+    pushFrame(context, metadata, args, 0, -1, true)
     local ok, results = xpcall(function()
-        return runFrames(subcontext)
+        return runFrames(context)
     end, function(value)
         return value
     end)
     if not ok then
-        for _, frame in ipairs(subcontext.frames) do
-            closeCells(frame, 0)
-        end
+        unwind(context, depth)
         error(results, 0)
     end
     return table.unpack(results, 1, results.n)
@@ -622,15 +728,8 @@ end
 
 function execute.run(vm: any, module: any, environment: any, chunkName: string, args: any): (any?, any?, string?)
     local proto = module.protos[module.main + 1]
-    local context = {
-        adapter = vm.adapter,
-        mirror = vm.mirror,
-        environment = environment,
-        chunkName = chunkName,
-        closures = vm.closures,
-        frames = {},
-    }
-    pushFrame(context, { proto = proto }, args, 0, -1)
+    local context = createContext(vm, environment, chunkName)
+    pushFrame(context, { proto = proto }, args, 0, -1, true)
 
     local ok, result = xpcall(function()
         return runFrames(context)
@@ -640,10 +739,9 @@ function execute.run(vm: any, module: any, environment: any, chunkName: string, 
     if ok then
         return result
     end
-    for _, frame in ipairs(context.frames) do
-        closeCells(frame, 0)
-    end
-    return nil, result, renderTraceback(context.frames)
+    local traceback = errors.hostTraceback(context.frames)
+    unwind(context, 0)
+    return nil, result, traceback
 end
 
 return execute

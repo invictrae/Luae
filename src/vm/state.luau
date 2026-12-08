@@ -53,6 +53,12 @@ function state.createState(adapterRecord: any, options: any): any
     local settings = validateStateOptions(options)
 
     local root = sandbox.createRoot(adapter)
+    local builtinNames = setmetatable({}, { __mode = "k" })
+    for name, value in root do
+        if type(value) == "function" then
+            builtinNames[value] = name
+        end
+    end
     local stringMetatable = {}
     local vectorMetatable = {}
 
@@ -74,6 +80,7 @@ function state.createState(adapterRecord: any, options: any): any
     local context = {
         adapter = adapter,
         mirror = mirror,
+        builtinNames = builtinNames,
         -- Closure metadata is reachable from each trampoline's upvalue, so weak values are safe.
         closures = setmetatable({}, { __mode = "kv" }),
     }
