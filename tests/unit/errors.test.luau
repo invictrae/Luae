@@ -9,7 +9,9 @@ pin(errors.shortSource("=case"), "case", "equals source")
 pin(errors.shortSource("=" .. string.rep("n", 300)), string.rep("n", 255), "long equals source")
 pin(errors.shortSource("@dir/file.luau"), "dir/file.luau", "path source")
 pin(errors.shortSource("@" .. string.rep("p", 300)), "..." .. string.rep("p", 252), "long path source")
-pin(errors.shortSource("source text\nmore text"), '[string "source text"]', "source text")
+pin(errors.shortSource("source text\nmore text"), '[string "source text..."]', "source text with a newline")
+pin(errors.shortSource("\nmore text"), '[string "..."]', "source text starting with a newline")
+pin(errors.shortSource(string.rep("s", 241)), '[string "' .. string.rep("s", 241) .. '"]', "source text at the limit")
 pin(errors.shortSource(string.rep("s", 300)), '[string "' .. string.rep("s", 241) .. '..."]', "long source text")
 
 -- body truncation
