@@ -103,6 +103,7 @@ expect(
 )
 expect("print(0x10, 0b101, 1_000, 9007199254740993)", "16\t5\t1000\t9007199254740992\n", "numeric literals")
 expect('print("a" .. 1 .. 2, 1.0 .. "b")', "a12\t1b\n", "concatenation coercion")
+expect('print("\\u{48}i")', "Hi\n", "unicode escape")
 
 expect(
     'print("x" and 1, nil and 1, false and 1, nil or 1, false or 2, 0 and 3, 0 or 4)',
@@ -257,6 +258,7 @@ do
     expectError("data[nil] = 1", "case:1: table index is nil", "nil table key", caps)
     expectError("data[0 / 0] = 1", "case:1: table index is NaN", "NaN table key", caps)
     expectError("frozen.x = 1", "case:1: attempt to modify a readonly table", "frozen table", caps)
+    expectError("frozen[nil] = 1", "case:1: attempt to modify a readonly table", "frozen table before nil key", caps)
     expectError('local s = "s"\ns.x = 1', "case:2: attempt to index string with 'x'", "string index write", caps)
 end
 
