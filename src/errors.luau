@@ -138,6 +138,18 @@ function errors.missingArgument(index: number): string
     return string.format("missing argument #%d", index)
 end
 
+function errors.missingArgumentExpectedUnnamed(index: number, expected: string): string
+    return string.format("missing argument #%d (%s expected)", index, expected)
+end
+
+function errors.invalidArgumentUnnamed(index: number, detail: string): string
+    return string.format("invalid argument #%d (%s)", index, detail)
+end
+
+function errors.invalidArgumentTypeUnnamed(index: number, expected: string, actual: string): string
+    return string.format("invalid argument #%d (%s expected, got %s)", index, expected, actual)
+end
+
 function errors.missingArgumentExpected(index: number, name: string, expected: string): string
     return string.format("missing argument #%d to '%s' (%s expected)", index, name, expected)
 end

@@ -48,16 +48,26 @@ local function validateScriptOptions(options: any): any
     return options
 end
 
+local function collectBuiltinNames(source: any, names: any, seen: any)
+    for name, value in source do
+        if type(value) == "function" then
+            names[value] = name
+        elseif type(value) == "table" and not seen[value] then
+            seen[value] = true
+            collectBuiltinNames(value, names, seen)
+        end
+    end
+end
+
 function state.createState(adapterRecord: any, options: any): any
     local adapter = adapterModule.validate(adapterRecord)
     local settings = validateStateOptions(options)
 
-    local root = sandbox.createRoot(adapter)
+    local root, auxiliary = sandbox.createRoot(adapter)
     local builtinNames = setmetatable({}, { __mode = "k" })
-    for name, value in root do
-        if type(value) == "function" then
-            builtinNames[value] = name
-        end
+    collectBuiltinNames(root, builtinNames, { [root] = true })
+    for value, name in auxiliary do
+        builtinNames[value] = name
     end
     local stringMetatable = {}
     local vectorMetatable = {}
@@ -81,6 +91,7 @@ function state.createState(adapterRecord: any, options: any): any
         adapter = adapter,
         mirror = mirror,
         builtinNames = builtinNames,
+        tableIterator = {},
         -- Closure metadata is reachable from each trampoline's upvalue, so weak values are safe.
         closures = setmetatable({}, { __mode = "kv" }),
     }
