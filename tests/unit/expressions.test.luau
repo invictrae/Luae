@@ -272,12 +272,8 @@ expect(
     "continue in repeat evaluates the condition"
 )
 expect("_G.value = 5\nprint(value)", "5\n", "the writable environment is _G")
-expect("(print)(\"x\")", "x\n", "parenthesized callee")
-expect(
-    "print(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)",
-    "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\n",
-    "many call arguments"
-)
+expect('(print)("x")', "x\n", "parenthesized callee")
+expect("print(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)", "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\n", "many call arguments")
 
 expect(
     'print(2 + 3 * 4, (2 + 3) * 4, 2 ^ 3 ^ 2, 10 - 4 - 3, "a" .. "b" .. "c")',
