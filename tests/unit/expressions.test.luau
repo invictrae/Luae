@@ -158,23 +158,10 @@ expect("g = 1\ng += 2\nprint(g)", "3\n", "global compound assignment")
 
 do
     local caps, observe = newCapabilities()
-    local adapter = table.clone(lune)
-    local lines = {}
-    adapter.output = {
-        write = function(text: string)
-            lines[#lines + 1] = text
-        end,
-    }
-    caps.count = function(): number
-        local calls = select(1, observe())
-        return calls
-    end
-    local state = Luae.createState(adapter)
-    local script = assert(
-        state:createScript(
-            "data[nextIndex()] += 5\nobject.x *= 4\nprint(data[1], object.x, nextIndex())",
-            { chunkName = "=case", capabilities = caps }
-        )
+    assert(
+        runCaptured("data[nextIndex()] += 5\nobject.x *= 4\nprint(data[1], object.x, nextIndex())", caps)
+            == "15\t4\t2\n",
+        "compound assignment did not read and write the target once"
     )
     local _, indexes = observe()
     assert(indexes == 2, "the compound assignment index was evaluated twice")
