@@ -1,0 +1,118 @@
+local adapterModule = require("../hosts/adapter")
+local compiler = require("../compiler")
+local errors = require("./errors")
+local loader = require("./loader")
+local meta = require("./meta")
+local sandbox = require("../sandbox")
+local scriptModule = require("./script")
+
+local state = {}
+
+local function validateStateOptions(options: any): any
+    local settings = compiler.validateOptions(options)
+    local preFreeze = nil
+    if options ~= nil then
+        preFreeze = options.preFreeze
+        if preFreeze ~= nil and type(preFreeze) ~= "function" then
+            error("luae: preFreeze must be a function, got " .. type(preFreeze), 0)
+        end
+    end
+    return {
+        compileOptions = {
+            optimizationLevel = settings.optimizationLevel,
+            debugLevel = settings.debugLevel,
+        },
+        preFreeze = preFreeze,
+    }
+end
+
+local function validateScriptOptions(options: any): any
+    if options == nil then
+        return {}
+    end
+    if type(options) ~= "table" then
+        error("luae: options must be a table, got " .. type(options), 0)
+    end
+    if options.chunkName ~= nil and type(options.chunkName) ~= "string" then
+        error("luae: chunkName must be a string, got " .. type(options.chunkName), 0)
+    end
+    if options.capabilities ~= nil and options.environment ~= nil then
+        error("luae: capabilities and environment are mutually exclusive", 0)
+    end
+    if options.capabilities ~= nil and type(options.capabilities) ~= "table" then
+        error("luae: capabilities must be a table, got " .. type(options.capabilities), 0)
+    end
+    if options.environment ~= nil and type(options.environment) ~= "table" then
+        error("luae: environment must be a table, got " .. type(options.environment), 0)
+    end
+    return options
+end
+
+function state.createState(adapterRecord: any, options: any): any
+    local adapter = adapterModule.validate(adapterRecord)
+    local settings = validateStateOptions(options)
+
+    local root = sandbox.createRoot(adapter)
+    local stringMetatable = {}
+    local vectorMetatable = {}
+
+    if settings.preFreeze ~= nil then
+        settings.preFreeze({
+            root = root,
+            vectorMetatable = vectorMetatable,
+        })
+    end
+
+    adapter.raw.freeze(stringMetatable)
+    adapter.raw.freeze(vectorMetatable)
+    adapter.raw.freeze(root)
+
+    local mirror = meta.create(adapter)
+    local proxyMetatable = sandbox.createProxyMetatable(root)
+    adapter.raw.freeze(proxyMetatable)
+
+    local context = {
+        adapter = adapter,
+        mirror = mirror,
+    }
+
+    local function prepareEnvironment(scriptOptions: any): any
+        if scriptOptions.environment ~= nil then
+            return scriptOptions.environment
+        end
+        return sandbox.createEnvironment(adapter, mirror, proxyMetatable, scriptOptions.capabilities)
+    end
+
+    local function createScript(_self: any, source: any, scriptOptions: any): (any?, string?)
+        local scriptSettings = validateScriptOptions(scriptOptions)
+        local environment = prepareEnvironment(scriptSettings)
+        local chunkName = scriptSettings.chunkName or "=script"
+        local blob, message = compiler.compile(source, settings.compileOptions, errors.shortSource(chunkName))
+        if blob == nil then
+            return nil, message
+        end
+        local module, loadMessage = loader.load(blob)
+        if module == nil then
+            return nil, loadMessage
+        end
+        return scriptModule.new(context, module, environment, chunkName)
+    end
+
+    local function loadScript(_self: any, blob: any, scriptOptions: any): (any?, string?)
+        local scriptSettings = validateScriptOptions(scriptOptions)
+        local environment = prepareEnvironment(scriptSettings)
+        local chunkName = scriptSettings.chunkName or "=script"
+        local module, message = loader.load(blob)
+        if module == nil then
+            return nil, message
+        end
+        return scriptModule.new(context, module, environment, chunkName)
+    end
+
+    return {
+        createScript = createScript,
+        loadScript = loadScript,
+    }
+end
+
+return state

@@ -16,7 +16,7 @@ local function integerOption(options: any, name: string, default: number): numbe
     return value
 end
 
-local function validateOptions(options: any): { optimizationLevel: number, debugLevel: number }
+function compiler.validateOptions(options: any): { optimizationLevel: number, debugLevel: number }
     if options == nil then
         return {
             optimizationLevel = 1,
@@ -32,30 +32,34 @@ local function validateOptions(options: any): { optimizationLevel: number, debug
     }
 end
 
-local function withLocation(line: number, message: string): string
-    return string.format("script:%d: %s", line, message)
+local function withLocation(shortSource: string, line: number, message: string): string
+    return string.format("%s:%d: %s", shortSource, line, message)
 end
 
-function compiler.compile(source: any, options: any): (string?, string?)
+function compiler.compile(source: any, options: any, shortSource: any): (string?, string?)
     if type(source) ~= "string" then
         error("luae: source must be a string", 0)
     end
-    local settings = validateOptions(options)
+    if shortSource ~= nil and type(shortSource) ~= "string" then
+        error("luae: source name must be a string, got " .. type(shortSource), 0)
+    end
+    local name = shortSource or "script"
+    local settings = compiler.validateOptions(options)
 
     local tokens, lexError = lexer.lex(source)
     if tokens == nil then
-        return nil, withLocation(lexError.line, lexError.message)
+        return nil, withLocation(name, lexError.line, lexError.message)
     end
 
     local tree, parseError = parser.parse(tokens)
     if tree == nil then
-        return nil, withLocation(parseError.line, parseError.message)
+        return nil, withLocation(name, parseError.line, parseError.message)
     end
 
     local ok, chunk = pcall(codegen.compile, tree, settings)
     if not ok then
         local reason = tostring(chunk):gsub("^luae: ", "")
-        return nil, withLocation(tree.line, reason)
+        return nil, withLocation(name, tree.line, reason)
     end
     return chunk
 end
