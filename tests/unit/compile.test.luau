@@ -1,0 +1,83 @@
+local process = require("@lune/process")
+
+local Luae = require("../../src")
+local Builder = require("../../src/compiler/builder")
+
+local SOURCE = 'print("hello")'
+
+local function hex(blob: string): string
+	return (blob:gsub(".", function(byte)
+		return string.format("%02x", string.byte(byte))
+	end))
+end
+
+local function runBlob(blob: string): string
+	local started, result = pcall(process.exec, "lune", {
+		"run",
+		"tests/unit/helpers/load-blob.luau",
+		hex(blob),
+	})
+	assert(started, "could not start lune: " .. tostring(result))
+	assert(result.ok, string.format("blob failed with exit code %d:\n%s", result.code, result.stderr))
+	return result.stdout
+end
+
+local blob = assert(Luae.compile(SOURCE))
+assert(type(blob) == "string", "compile did not return a chunk")
+assert(blob:byte(1) == 14, "chunk does not start with bytecode version 14")
+assert(blob:byte(2) == 3, "chunk does not use type version 3")
+assert(Luae.compile(SOURCE) == blob, "compiling the same source twice is not deterministic")
+assert(Luae.compile(SOURCE, { optimizationLevel = 1, debugLevel = 1 }) == blob, "defaults are not O1/g1")
+assert(runBlob(blob):gsub("%s+$", "") == "hello", "the blob did not print hello")
+
+local debugZero = assert(Luae.compile(SOURCE, { debugLevel = 0 }))
+assert(debugZero ~= blob, "debugLevel 0 produced the same chunk as debugLevel 1")
+assert(runBlob(debugZero):gsub("%s+$", "") == "hello", "the debugLevel 0 blob did not print hello")
+
+local optimizationZero = assert(Luae.compile(SOURCE, { optimizationLevel = 0 }))
+assert(runBlob(optimizationZero):gsub("%s+$", "") == "hello", "the O0 blob did not print hello")
+
+local function rejects(name: string, value: any)
+	local ok, message = pcall(Luae.compile, SOURCE, { [name] = value })
+	assert(not ok, string.format("%s accepted %s", name, tostring(value)))
+	assert(tostring(message):match("^luae:"), "the error is not a plain luae error: " .. tostring(message))
+end
+
+rejects("optimizationLevel", 3)
+rejects("optimizationLevel", -1)
+rejects("optimizationLevel", 1.5)
+rejects("optimizationLevel", "1")
+rejects("debugLevel", 3)
+
+local missingClose, missingCloseMessage = Luae.compile('print("hello"')
+assert(missingClose == nil, "unbalanced source compiled")
+assert(missingCloseMessage == "script:1: Expected ')'", tostring(missingCloseMessage))
+
+local incomplete, incompleteMessage = Luae.compile("hello world")
+assert(incomplete == nil, "an incomplete statement compiled")
+assert(
+	incompleteMessage == "script:1: Incomplete statement: expected assignment or a function call",
+	tostring(incompleteMessage)
+)
+
+local trailing, trailingMessage = Luae.compile('print("hello")\nprint("world")')
+assert(trailing == nil, "a second statement compiled")
+assert(trailingMessage == "script:2: Expected end of file", tostring(trailingMessage))
+
+local function builderRejects(action: () -> ())
+	local ok, message = pcall(action)
+	assert(not ok, "the builder accepted an out-of-range emission")
+	assert(tostring(message):match("^luae:"), "the builder error is not a plain luae error: " .. tostring(message))
+end
+
+local builder = Builder.new()
+builder:beginFunction(0, false)
+builderRejects(function()
+	builder:emitABC(Builder.OP.LOADK, 256, 0, 0)
+end)
+builderRejects(function()
+	builder:emitAD(Builder.OP.LOADK, 0, 32768)
+end)
+builderRejects(function()
+	builder:endFunction(256)
+end)
