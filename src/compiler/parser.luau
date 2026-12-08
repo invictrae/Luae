@@ -39,15 +39,10 @@ local CONTINUE_EXPRESSION_FOLLOWERS = {
     ["["] = true,
     ["("] = true,
     [":"] = true,
-    ["+="] = true,
-    ["-="] = true,
-    ["*="] = true,
-    ["/="] = true,
-    ["//="] = true,
-    ["%="] = true,
-    ["^="] = true,
-    ["..="] = true,
 }
+for operator in pairs(COMPOUND) do
+    CONTINUE_EXPRESSION_FOLLOWERS[operator] = true
+end
 
 local tokens = {}
 local position = 1
@@ -289,21 +284,7 @@ function parseExpr(limit: number): ast.Expr
 end
 
 function parseSuffixedExpr(): ast.Expr
-    local token = peek()
-    if token.kind == "name" then
-        advance()
-        local localVariable = resolve(token.value)
-        if localVariable ~= nil then
-            return parseSuffixes(ast.localRef(localVariable, token.line))
-        end
-        return parseSuffixes(ast.global(token.value, token.line))
-    elseif token.kind == "symbol" and token.value == "(" then
-        advance()
-        local expr = parseExpr(0)
-        expectSymbol(")")
-        return parseSuffixes(ast.group(expr, token.line))
-    end
-    return parseSimpleExpr()
+    return parseSuffixes(parseSimpleExpr())
 end
 
 local function isBlockEnd(token: any, terminators: { [string]: boolean }): boolean
