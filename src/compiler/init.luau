@@ -46,7 +46,13 @@ function compiler.compile(source: any, options: any, shortSource: any): (string?
     local name = shortSource or "script"
     local settings = compiler.validateOptions(options)
 
-    local tokens, lexError = lexer.lex(source)
+    local lexed, tokens, lexError = pcall(lexer.lex, source)
+    if not lexed then
+        if type(tokens) == "table" and tokens.line ~= nil then
+            return nil, withLocation(name, tokens.line, tokens.message)
+        end
+        error(tokens, 0)
+    end
     if tokens == nil then
         return nil, withLocation(name, lexError.line, lexError.message)
     end

@@ -70,6 +70,25 @@ assert(
     tostring(incompleteMessage)
 )
 
+local unterminated, unterminatedMessage = Luae.compile('print("abc)')
+assert(unterminated == nil, "an unterminated string compiled")
+assert(unterminatedMessage == "script:1: Unterminated string", tostring(unterminatedMessage))
+
+local malformedNumber, malformedNumberMessage = Luae.compile("print(0x)")
+assert(malformedNumber == nil, "a malformed number compiled")
+assert(malformedNumberMessage == "script:1: Malformed number", tostring(malformedNumberMessage))
+
+local malformedEscape, malformedEscapeMessage = Luae.compile('print("\\xZ")')
+assert(malformedEscape == nil, "a malformed escape compiled")
+assert(
+    malformedEscapeMessage == "script:1: String literal contains malformed escape sequence",
+    tostring(malformedEscapeMessage)
+)
+
+local trailingReturn, trailingReturnMessage = Luae.compile("return 1 print(2)")
+assert(trailingReturn == nil, "a statement after return compiled")
+assert(trailingReturnMessage == "script:1: Expected end of file", tostring(trailingReturnMessage))
+
 local twoStatements = assert(Luae.compile('print("one")\nprint("two")'))
 assert(runModuleChunk(twoStatements):gsub("%s+$", "") == "one\ntwo", "two statements did not run under the host loader")
 
