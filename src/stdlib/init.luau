@@ -32,7 +32,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         end
         local value = args[index]
         if type(value) ~= "table" then
-            vm.raiseLibrary(errors.invalidArgumentType(index, name, "table", type(value)))
+            vm.raiseLibrary(errors.invalidArgumentType(index, name, "table", vm.typeName(value)))
         end
         return value
     end
@@ -43,7 +43,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         end
         local value = args[index]
         if type(value) ~= "function" then
-            vm.raiseLibrary(errors.invalidArgumentType(index, name, "function", type(value)))
+            vm.raiseLibrary(errors.invalidArgumentType(index, name, "function", vm.typeName(value)))
         end
         return value
     end
@@ -54,7 +54,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         end
         local value = toInteger(args[index])
         if value == nil then
-            vm.raiseLibrary(errors.invalidArgumentType(index, name, "number", type(args[index])))
+            vm.raiseLibrary(errors.invalidArgumentType(index, name, "number", vm.typeName(args[index])))
         end
         return value
     end
@@ -77,7 +77,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         if type(value) == "number" then
             return adapter.number.tostring(value)
         end
-        vm.raiseLibrary(errors.invalidArgumentType(index, name, "string", type(value)))
+        vm.raiseLibrary(errors.invalidArgumentType(index, name, "string", vm.typeName(value)))
     end
 
     local function rawSet(vm: any, target: any, key: any, value: any)
@@ -93,10 +93,35 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         raw.set(target, key, value)
     end
 
-    local function printCallback(_vm: any, args: any): { any }
+    local function toText(vm: any, value: any): string
+        local tm = vm.getMetamethod(value, "__tostring")
+        if tm ~= nil then
+            local results = vm.call(tm, { n = 1, [1] = value })
+            local text = results[1]
+            if type(text) == "string" then
+                return text
+            end
+            if type(text) == "number" then
+                return adapter.number.tostring(text)
+            end
+            vm.raiseLibrary(errors.tostringReturn())
+        end
+        local kind = type(value)
+        if kind == "nil" then
+            return "nil"
+        elseif kind == "string" then
+            return value
+        elseif kind == "boolean" then
+            return if value then "true" else "false"
+        end
+        -- shortcut: host pointer text for tables, functions and userdata is the accepted host-values deviation.
+        return adapter.number.tostring(value)
+    end
+
+    local function printCallback(vm: any, args: any): { any }
         local parts = table.create(args.n)
         for index = 1, args.n do
-            parts[index] = tostring(args[index])
+            parts[index] = toText(vm, args[index])
         end
         adapter.output.write(table.concat(parts, "\t") .. "\n")
         return { n = 0 }
@@ -112,7 +137,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         end
         local number = toInteger(index)
         if number == nil then
-            vm.raiseLibrary(errors.invalidArgumentType(1, "select", "number", type(index)))
+            vm.raiseLibrary(errors.invalidArgumentType(1, "select", "number", vm.typeName(index)))
         end
         local position = number
         if position < 0 then
@@ -135,7 +160,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         if args[2] ~= nil then
             level = toInteger(args[2])
             if level == nil then
-                vm.raiseLibrary(errors.invalidArgumentType(2, "error", "number", type(args[2])))
+                vm.raiseLibrary(errors.invalidArgumentType(2, "error", "number", vm.typeName(args[2])))
             end
         end
         vm.raiseError(args[1], level)
@@ -151,7 +176,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
                 vm.raiseLibrary(errors.assertionFailed())
             end
             if type(message) ~= "string" and type(message) ~= "number" then
-                vm.raiseLibrary(errors.invalidArgumentType(2, "assert", "string", type(message)))
+                vm.raiseLibrary(errors.invalidArgumentType(2, "assert", "string", vm.typeName(message)))
             end
             vm.raiseLibrary(tostring(message))
         end
@@ -174,7 +199,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
             vm.raiseLibrary(errors.missingArgumentExpected(2, "xpcall", "function"))
         end
         if type(args[2]) ~= "function" then
-            vm.raiseLibrary(errors.invalidArgumentType(2, "xpcall", "function", type(args[2])))
+            vm.raiseLibrary(errors.invalidArgumentType(2, "xpcall", "function", vm.typeName(args[2])))
         end
         local targetArgs = { n = args.n - 2 }
         for index = 3, args.n do
@@ -202,7 +227,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         else
             index = toInteger(args[2])
             if index == nil then
-                vm.raiseLibrary(errors.invalidArgumentTypeUnnamed(2, "number", type(args[2])))
+                vm.raiseLibrary(errors.invalidArgumentTypeUnnamed(2, "number", vm.typeName(args[2])))
             end
         end
         if args.n < 1 then
@@ -210,7 +235,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         end
         local target = args[1]
         if type(target) ~= "table" then
-            vm.raiseLibrary(errors.invalidArgumentTypeUnnamed(1, "table", type(target)))
+            vm.raiseLibrary(errors.invalidArgumentTypeUnnamed(1, "table", vm.typeName(target)))
         end
         index += 1
         local value = raw.get(target, index)
@@ -264,20 +289,82 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
 
     local function tostringCallback(vm: any, args: any): { any }
         checkAny(vm, args, 1)
-        local value = args[1]
-        if value == nil then
-            return { n = 1, [1] = "nil" }
-        end
-        local kind = type(value)
-        if kind == "string" then
-            return { n = 1, [1] = value }
-        end
-        if kind == "boolean" then
-            return { n = 1, [1] = if value then "true" else "false" }
-        end
-        -- Host pointer text for tables, functions and userdata is the accepted host-values deviation.
-        return { n = 1, [1] = adapter.number.tostring(value) }
+        return { n = 1, [1] = toText(vm, args[1]) }
     end
+
+    local function getmetatableCallback(vm: any, args: any): { any }
+        checkAny(vm, args, 1)
+        return { n = 1, [1] = vm.mirror:getMetatable(args[1]) }
+    end
+
+    local function setmetatableCallback(vm: any, args: any): { any }
+        if args.n < 1 then
+            vm.raiseLibrary(errors.missingArgumentExpected(1, "setmetatable", "table"))
+        end
+        local target = args[1]
+        if type(target) ~= "table" then
+            vm.raiseLibrary(errors.invalidArgumentType(1, "setmetatable", "table", vm.typeName(target)))
+        end
+        if args.n < 2 then
+            vm.raiseLibrary(errors.missingArgumentExpected(2, "setmetatable", "nil or table"))
+        end
+        local metatable = args[2]
+        if metatable ~= nil and type(metatable) ~= "table" then
+            vm.raiseLibrary(errors.invalidArgumentType(2, "setmetatable", "nil or table", vm.typeName(metatable)))
+        end
+        local current = vm.mirror:rawMetatable(target)
+        if current ~= nil and raw.get(current, "__metatable") ~= nil then
+            vm.raiseLibrary(errors.metatableProtected())
+        end
+        vm.mirror:setMetatable(target, metatable)
+        return { n = 1, [1] = target }
+    end
+
+    local function newproxyCallback(vm: any, args: any): { any }
+        local flag = args[1]
+        if flag ~= nil and type(flag) ~= "boolean" then
+            vm.raiseLibrary(errors.invalidArgumentType(1, "newproxy", "nil or boolean", vm.typeName(flag)))
+        end
+        local proxy = adapter.identity.newproxy(flag == true)
+        if flag == true then
+            vm.mirror:record(proxy, adapter.meta.getmetatable(proxy))
+        end
+        return { n = 1, [1] = proxy }
+    end
+
+    local function typeCallback(vm: any, args: any): { any }
+        checkAny(vm, args, 1)
+        return { n = 1, [1] = type(args[1]) }
+    end
+
+    local function typeofCallback(vm: any, args: any): { any }
+        checkAny(vm, args, 1)
+        return { n = 1, [1] = vm.typeName(args[1]) }
+    end
+
+    local function findCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "find")
+        local pattern = checkString(vm, args, 2, "find")
+        local init = optInteger(vm, args, 3, "find", 1)
+        if init < 1 then
+            init = math.max(#subject + init + 1, 1)
+        end
+        -- shortcut: plain text matching only until ticket 35 lands the pattern engine; the plain argument is ignored.
+        if init > #subject + 1 then
+            return { n = 1, [1] = nil }
+        end
+        local lastStart = #subject - #pattern + 1
+        for start = init, lastStart do
+            if adapter.string.sub(subject, start, start + #pattern - 1) == pattern then
+                return { n = 2, [1] = start, [2] = start + #pattern - 1 }
+            end
+        end
+        return { n = 1, [1] = nil }
+    end
+
+    local stringLibrary = {
+        find = findCallback,
+    }
 
     local function concatCallback(vm: any, args: any): { any }
         local target = checkTable(vm, args, 1, "concat")
@@ -297,7 +384,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
             elseif type(value) == "number" then
                 text = adapter.number.tostring(value)
             else
-                vm.raiseLibrary(errors.concatValue(type(value), index))
+                vm.raiseLibrary(errors.concatValue(vm.typeName(value), index))
             end
             if index > first then
                 position += 1
@@ -600,6 +687,12 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         rawlen = rawlenCallback,
         rawequal = rawequalCallback,
         tostring = tostringCallback,
+        getmetatable = getmetatableCallback,
+        setmetatable = setmetatableCallback,
+        newproxy = newproxyCallback,
+        type = typeCallback,
+        typeof = typeofCallback,
+        string = stringLibrary,
         table = tableLibrary,
         unpack = tableLibrary.unpack,
     }

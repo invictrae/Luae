@@ -69,8 +69,9 @@ function state.createState(adapterRecord: any, options: any): any
     for _, entry in auxiliary do
         builtinNames[entry.value] = entry.name
     end
-    local stringMetatable = {}
+    local stringMetatable = { __index = root.string }
     local vectorMetatable = {}
+    local mirror = meta.create(adapter, stringMetatable, vectorMetatable)
 
     if settings.preFreeze ~= nil then
         settings.preFreeze({
@@ -83,7 +84,6 @@ function state.createState(adapterRecord: any, options: any): any
     adapter.raw.freeze(vectorMetatable)
     adapter.raw.freeze(root)
 
-    local mirror = meta.create(adapter)
     local proxyMetatable = sandbox.createProxyMetatable(root)
     adapter.raw.freeze(proxyMetatable)
 

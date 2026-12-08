@@ -63,11 +63,27 @@ function errors.compare(left: string, operation: string, right: string): string
     return string.format("attempt to compare %s %s %s", left, operation, right)
 end
 
-function errors.index(target: string, key: any): string
+function errors.index(target: string, key: any, keyType: string?): string
     if type(key) == "string" and #key <= 64 then
         return string.format("attempt to index %s with '%s'", target, key)
     end
-    return string.format("attempt to index %s with %s", target, type(key))
+    return string.format("attempt to index %s with %s", target, keyType or type(key))
+end
+
+function errors.metamethodChain(name: string): string
+    return string.format("'__%s' chain too long; possible loop", name)
+end
+
+function errors.lengthReturn(): string
+    return "'__len' must return a number"
+end
+
+function errors.tostringReturn(): string
+    return "'__tostring' must return a string"
+end
+
+function errors.metatableProtected(): string
+    return "cannot change a protected metatable"
 end
 
 function errors.call(target: string): string

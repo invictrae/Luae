@@ -1,6 +1,5 @@
 local bytecode = require("../bytecode")
 local errors = require("../errors")
-local sandbox = require("../sandbox")
 
 local execute = {}
 
@@ -67,8 +66,14 @@ local function truthy(value: any): boolean
     return value ~= nil and value ~= false
 end
 
-local function typeName(value: any): string
-    return type(value)
+local MAXTAGLOOP = 100
+
+local function typeName(context: any, value: any): string
+    return context.mirror:typeName(value)
+end
+
+local function metamethod(context: any, value: any, name: string): any
+    return context.mirror:metamethod(value, name)
 end
 
 local function raiseVm(context: any, body: string): never
@@ -116,68 +121,142 @@ local function toNumber(value: any): number?
     return nil
 end
 
-local function arithmetic(context: any, left: any, right: any, operation: any)
+local function tryBinary(context: any, left: any, right: any, event: string): (boolean, any)
+    local tm = metamethod(context, left, event)
+    if tm == nil then
+        tm = metamethod(context, right, event)
+    end
+    if tm == nil then
+        return false, nil
+    end
+    local results = context.call(tm, { n = 2, [1] = left, [2] = right })
+    return true, results[1]
+end
+
+local function arithmetic(context: any, left: any, right: any, operation: any): any
     local first = toNumber(left)
     local second = toNumber(right)
     if first ~= nil and second ~= nil then
         return operation.apply(first, second)
     end
-    raiseVm(context, errors.arithmetic(operation.name, typeName(left), typeName(right)))
+    local found, value = tryBinary(context, left, right, "__" .. operation.name)
+    if found then
+        return value
+    end
+    raiseVm(context, errors.arithmetic(operation.name, typeName(context, left), typeName(context, right)))
 end
 
-local function negate(context: any, value: any): number
+local function negate(context: any, value: any): any
     local number = toNumber(value)
     if number ~= nil then
         return -number
     end
-    raiseVm(context, errors.negate(typeName(value)))
+    local found, result = tryBinary(context, value, value, "__unm")
+    if found then
+        return result
+    end
+    raiseVm(context, errors.negate(typeName(context, value)))
+end
+
+local function compareMetamethod(context: any, left: any, right: any, event: string): any
+    local tm1 = metamethod(context, left, event)
+    if tm1 == nil then
+        return nil
+    end
+    if context.mirror:metatableFor(left) == context.mirror:metatableFor(right) then
+        return tm1
+    end
+    local tm2 = metamethod(context, right, event)
+    if tm2 == nil or not rawequal(tm1, tm2) then
+        return nil
+    end
+    return tm1
+end
+
+local function compareError(context: any, left: any, right: any, inclusive: boolean): never
+    raiseVm(context, errors.compare(typeName(context, left), if inclusive then "<=" else "<", typeName(context, right)))
 end
 
 local function lessThan(context: any, left: any, right: any, inclusive: boolean): boolean
-    local leftType = typeName(left)
-    local rightType = typeName(right)
-    if leftType == "number" and rightType == "number" then
+    local leftType = type(left)
+    local rightType = type(right)
+    if leftType ~= rightType then
+        compareError(context, left, right, inclusive)
+    end
+    if leftType == "number" then
         return if inclusive then left <= right else left < right
     end
-    if leftType == "string" and rightType == "string" then
+    if leftType == "string" then
         return if inclusive then left <= right else left < right
     end
-    raiseVm(context, errors.compare(leftType, if inclusive then "<=" else "<", rightType))
+    if inclusive then
+        local tm = compareMetamethod(context, left, right, "__le")
+        if tm ~= nil then
+            local results = context.call(tm, { n = 2, [1] = left, [2] = right })
+            return truthy(results[1])
+        end
+        tm = compareMetamethod(context, right, left, "__lt")
+        if tm == nil then
+            compareError(context, left, right, true)
+        end
+        local results = context.call(tm, { n = 2, [1] = right, [2] = left })
+        return not truthy(results[1])
+    end
+    local tm = compareMetamethod(context, left, right, "__lt")
+    if tm == nil then
+        compareError(context, left, right, false)
+    end
+    local results = context.call(tm, { n = 2, [1] = left, [2] = right })
+    return truthy(results[1])
 end
 
-local function equal(left: any, right: any): boolean
+local function equal(context: any, left: any, right: any): boolean
     if type(left) ~= type(right) then
         return false
+    end
+    local kind = type(left)
+    if kind == "table" or kind == "userdata" then
+        local tm = compareMetamethod(context, left, right, "__eq")
+        if tm ~= nil then
+            local results = context.call(tm, { n = 2, [1] = left, [2] = right })
+            return truthy(results[1])
+        end
     end
     return rawequal(left, right)
 end
 
 local function indexError(context: any, base: any, key: any): never
-    raiseVm(context, errors.index(typeName(base), key))
+    raiseVm(context, errors.index(typeName(context, base), key, typeName(context, key)))
 end
 
 local function getTable(context: any, base: any, key: any): any
-    local baseType = typeName(base)
-    if baseType == "table" then
-        if key == nil or (type(key) == "number" and key ~= key) then
-            return nil
+    for _ = 1, MAXTAGLOOP do
+        local tm
+        if type(base) == "table" then
+            local value = context.adapter.raw.get(base, key)
+            if value ~= nil then
+                return value
+            end
+            tm = metamethod(context, base, "__index")
+            if tm == nil then
+                return nil
+            end
+        else
+            tm = metamethod(context, base, "__index")
+            if tm == nil then
+                indexError(context, base, key)
+            end
         end
-        return context.adapter.raw.get(base, key)
+        if type(tm) == "function" then
+            local results = context.call(tm, { n = 2, [1] = base, [2] = key })
+            return results[1]
+        end
+        base = tm
     end
-    if baseType == "string" then
-        -- shortcut: string method dispatch lands with ticket 34; unknown keys read as nil.
-        return nil
-    end
-    indexError(context, base, key)
+    raiseVm(context, errors.metamethodChain("index"))
 end
 
-local function setTable(context: any, base: any, key: any, value: any)
-    if typeName(base) ~= "table" then
-        indexError(context, base, key)
-    end
-    if context.adapter.raw.isfrozen(base) then
-        raiseVm(context, errors.readonlyTable())
-    end
+local function writeTable(context: any, base: any, key: any, value: any)
     if key == nil then
         raiseVm(context, errors.tableIndexNil())
     end
@@ -187,18 +266,61 @@ local function setTable(context: any, base: any, key: any, value: any)
     context.adapter.raw.set(base, key, value)
 end
 
-local function lengthOf(context: any, value: any): number
-    local valueType = typeName(value)
-    if valueType == "table" then
-        return context.adapter.raw.len(value)
+local function setTable(context: any, base: any, key: any, value: any)
+    for _ = 1, MAXTAGLOOP do
+        local tm
+        if type(base) == "table" then
+            local old = context.adapter.raw.get(base, key)
+            if old ~= nil then
+                if context.adapter.raw.isfrozen(base) then
+                    raiseVm(context, errors.readonlyTable())
+                end
+                writeTable(context, base, key, value)
+                return
+            end
+            tm = metamethod(context, base, "__newindex")
+            if tm == nil then
+                if context.adapter.raw.isfrozen(base) then
+                    raiseVm(context, errors.readonlyTable())
+                end
+                writeTable(context, base, key, value)
+                return
+            end
+        else
+            tm = metamethod(context, base, "__newindex")
+            if tm == nil then
+                indexError(context, base, key)
+            end
+        end
+        if type(tm) == "function" then
+            context.call(tm, { n = 3, [1] = base, [2] = key, [3] = value })
+            return
+        end
+        base = tm
     end
+    raiseVm(context, errors.metamethodChain("newindex"))
+end
+
+local function lengthOf(context: any, value: any): number
+    local valueType = type(value)
     if valueType == "string" then
         return #value
     end
-    raiseVm(context, errors.length(valueType))
+    local tm = metamethod(context, value, "__len")
+    if tm == nil then
+        if valueType == "table" then
+            return context.adapter.raw.len(value)
+        end
+        raiseVm(context, errors.length(typeName(context, value)))
+    end
+    local results = context.call(tm, { n = 2, [1] = value, [2] = nil })
+    if type(results[1]) ~= "number" then
+        raiseVm(context, errors.lengthReturn())
+    end
+    return results[1]
 end
 
-local function concatenate(context: any, left: any, right: any): string
+local function concatenate(context: any, left: any, right: any): any
     local leftText
     if type(left) == "string" then
         leftText = left
@@ -214,7 +336,11 @@ local function concatenate(context: any, left: any, right: any): string
     if leftText ~= nil and rightText ~= nil then
         return leftText .. rightText
     end
-    raiseVm(context, errors.concatenate(typeName(left), typeName(right)))
+    local found, value = tryBinary(context, left, right, "__concat")
+    if found then
+        return value
+    end
+    raiseVm(context, errors.concatenate(typeName(context, left), typeName(context, right)))
 end
 
 local function prepareForNumbers(context: any, registers: { any }, base: number)
@@ -223,17 +349,17 @@ local function prepareForNumbers(context: any, registers: { any }, base: number)
     local initial = registers[base + 2]
     local converted = toNumber(initial)
     if converted == nil then
-        raiseVm(context, errors.forValue("initial value", typeName(initial)))
+        raiseVm(context, errors.forValue("initial value", typeName(context, initial)))
     end
     registers[base + 2] = converted
     converted = toNumber(limit)
     if converted == nil then
-        raiseVm(context, errors.forValue("limit", typeName(limit)))
+        raiseVm(context, errors.forValue("limit", typeName(context, limit)))
     end
     registers[base] = converted
     converted = toNumber(step)
     if converted == nil then
-        raiseVm(context, errors.forValue("step", typeName(step)))
+        raiseVm(context, errors.forValue("step", typeName(context, step)))
     end
     registers[base + 1] = converted
 end
@@ -254,16 +380,33 @@ local function markTableIteration(context: any, registers: { any }, base: number
     registers[base + 2] = nil
 end
 
--- shortcut: __iter and __call dispatch land with ticket 30's metamethods, so only functions and tables iterate.
 local function prepareGenericLoop(context: any, registers: { any }, base: number)
     local iterator = registers[base]
-    if type(iterator) == "table" then
+    if type(iterator) == "function" then
+        return
+    end
+    local kind = type(iterator)
+    if kind == "table" or kind == "userdata" then
+        local iter = metamethod(context, iterator, "__iter")
+        if iter ~= nil then
+            local results = context.call(iter, { n = 1, [1] = iterator })
+            registers[base] = results[1]
+            registers[base + 1] = results[2]
+            registers[base + 2] = results[3]
+            if results[1] == nil then
+                raiseVm(context, errors.call("nil"))
+            end
+            return
+        end
+        if metamethod(context, iterator, "__call") ~= nil then
+            return
+        end
+    end
+    if kind == "table" then
         markTableIteration(context, registers, base, iterator)
         return
     end
-    if type(iterator) ~= "function" then
-        raiseVm(context, errors.iterate(typeName(iterator)))
-    end
+    raiseVm(context, errors.iterate(typeName(context, iterator)))
 end
 
 local function setGenericVariables(registers: { any }, base: number, count: number, key: any, value: any)
@@ -435,6 +578,22 @@ local function finishReturn(context: any, results: any): any?
     return nil
 end
 
+local function resolveCallee(context: any, callee: any, args: any): (any, any)
+    if type(callee) == "function" then
+        return callee, args
+    end
+    local tm = metamethod(context, callee, "__call")
+    if type(tm) ~= "function" then
+        raiseVm(context, errors.call(typeName(context, callee)))
+    end
+    local shifted = { n = args.n + 1 }
+    shifted[1] = callee
+    for index = 1, args.n do
+        shifted[index + 1] = args[index]
+    end
+    return tm, shifted
+end
+
 local function invokeHostValue(context: any, callee: any, args: any): any
     local metadata = context.closures[callee]
     if metadata ~= nil then
@@ -442,7 +601,12 @@ local function invokeHostValue(context: any, callee: any, args: any): any
         return runFrames(context)
     end
     if type(callee) ~= "function" then
-        raiseVm(context, errors.call(typeName(callee)))
+        callee, args = resolveCallee(context, callee, args)
+        metadata = context.closures[callee]
+        if metadata ~= nil then
+            pushFrame(context, metadata, args, 0, -1, true)
+            return runFrames(context)
+        end
     end
     local name = context.builtinNames[callee]
     pushCFrame(context, name)
@@ -522,6 +686,12 @@ local function createContext(vm: any, environment: any, chunkName: string): any
     context.protectedCall = function(kind: string, callee: any, args: any, handler: any): any
         return protectedCall(context, kind, callee, args, handler)
     end
+    context.typeName = function(value: any): string
+        return typeName(context, value)
+    end
+    context.getMetamethod = function(value: any, name: string): any
+        return metamethod(context, value, name)
+    end
     return context
 end
 
@@ -534,6 +704,14 @@ local function callValue(context: any, callee: any, base: number, argc: number, 
     if metadata ~= nil then
         pushFrame(context, metadata, args, base, nresults, false)
         return
+    end
+    if type(callee) ~= "function" then
+        callee, args = resolveCallee(context, callee, args)
+        metadata = context.closures[callee]
+        if metadata ~= nil then
+            pushFrame(context, metadata, args, base, nresults, false)
+            return
+        end
     end
     local results = invokeHostValue(context, callee, args)
     if nresults < 0 then
@@ -578,11 +756,11 @@ function runFrames(context: any): any
             registers[a] = registers[b]
         elseif op == OP.GETGLOBAL then
             local name = constants[code[pc + 1] + 1]
-            registers[a] = sandbox.getGlobal(context.adapter, context.mirror, context.environment, name)
+            registers[a] = getTable(context, context.environment, name)
             nextPc = pc + 2
         elseif op == OP.SETGLOBAL then
             local name = constants[code[pc + 1] + 1]
-            context.adapter.raw.set(context.environment, name, registers[a])
+            setTable(context, context.environment, name, registers[a])
             nextPc = pc + 2
         elseif op == OP.GETUPVAL then
             local metadata = context.closures[frame.closure]
@@ -659,9 +837,17 @@ function runFrames(context: any): any
         elseif op == OP.NAMECALL then
             local name = constants[code[pc + 1] + 1]
             local object = registers[b]
-            local method = getTable(context, object, name)
+            local method
+            if type(object) == "table" then
+                method = getTable(context, object, name)
+            else
+                method = metamethod(context, object, "__namecall")
+                if method == nil then
+                    method = getTable(context, object, name)
+                end
+            end
             if method == nil then
-                raiseVm(context, errors.missingMethod(name, typeName(object)))
+                raiseVm(context, errors.missingMethod(name, typeName(context, object)))
             end
             registers[a] = method
             registers[a + 1] = object
@@ -692,9 +878,9 @@ function runFrames(context: any): any
         elseif op == OP.LENGTH then
             registers[a] = lengthOf(context, registers[b])
         elseif op == OP.CONCAT then
-            local result = concatenate(context, registers[b], registers[b + 1])
-            for index = b + 2, c do
-                result = concatenate(context, result, registers[index])
+            local result = registers[c]
+            for index = c - 1, b, -1 do
+                result = concatenate(context, registers[index], result)
             end
             registers[a] = result
         elseif op == OP.JUMP or op == OP.JUMPBACK then
@@ -709,7 +895,7 @@ function runFrames(context: any): any
             end
         elseif op == OP.JUMPIFEQ or op == OP.JUMPIFNOTEQ then
             local aux = code[pc + 1]
-            local matches = equal(registers[a], registers[aux])
+            local matches = equal(context, registers[a], registers[aux])
             if op == OP.JUMPIFNOTEQ then
                 matches = not matches
             end

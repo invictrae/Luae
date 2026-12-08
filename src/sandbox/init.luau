@@ -45,21 +45,4 @@ function sandbox.createEnvironment(adapter: any, mirror: any, proxyMetatable: an
     return environment
 end
 
-function sandbox.getGlobal(adapter: any, mirror: any, environment: any, key: string): any
-    local value = adapter.raw.get(environment, key)
-    if value ~= nil then
-        return value
-    end
-    local metatable = mirror:rawMetatable(environment)
-    if metatable == nil then
-        return nil
-    end
-    local index = adapter.raw.get(metatable, "__index")
-    if type(index) == "table" then
-        return adapter.raw.get(index, key)
-    end
-    -- shortcut: function __index is not dispatched, upgrade when environment metatables are writable.
-    return nil
-end
-
 return sandbox

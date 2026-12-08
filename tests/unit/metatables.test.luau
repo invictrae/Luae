@@ -59,9 +59,13 @@ expectOutput(
     "protection is read on every call"
 )
 
-expectError("setmetatable({}, { __metatable = 'x' })\n", "case:1: cannot change a protected metatable", "run a write")
+expectError(
+    "local t = setmetatable({}, {})\ngetmetatable(t).__metatable = 'x'\nsetmetatable(t, {})\n",
+    "case:3: cannot change a protected metatable",
+    "run a write"
+)
 expectOutput(
-    "local t = setmetatable({}, { __metatable = 'x' })\nprint(pcall(setmetatable, t, {}))",
+    "local t = setmetatable({}, {})\ngetmetatable(t).__metatable = 'x'\nprint(pcall(setmetatable, t, {}))",
     "false\tcannot change a protected metatable\n",
     "pcall a protected setmetatable"
 )
