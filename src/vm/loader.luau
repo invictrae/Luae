@@ -100,7 +100,7 @@ local function validateCode(
             if not isVararg then
                 invalid("GETVARARGS in a non-vararg proto")
             end
-            if b > 0 and a + b - 1 >= maxStack then
+            if b > 0 and a + b - 2 >= maxStack then
                 invalid("register out of range")
             end
         elseif op == OP.CALL then
