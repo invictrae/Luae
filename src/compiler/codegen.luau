@@ -37,7 +37,7 @@ local function findContinueLine(statement: any): number?
     local kind = statement.kind
     if kind == "Continue" then
         return statement.line
-    elseif kind == "Do" or kind == "While" or kind == "Repeat" or kind == "For" then
+    elseif kind == "Do" or kind == "While" or kind == "Repeat" or kind == "For" or kind == "ForIn" then
         for _, child in ipairs(statement.body) do
             local line = findContinueLine(child)
             if line ~= nil then
@@ -190,6 +190,19 @@ function findLocalUseStat(statement: any, locals: { any: boolean }): any?
                 return found
             end
         end
+    elseif kind == "ForIn" then
+        for _, value in ipairs(statement.values) do
+            local found = findLocalUse(value, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+        for _, child in ipairs(statement.body) do
+            local found = findLocalUseStat(child, locals)
+            if found ~= nil then
+                return found
+            end
+        end
     end
     return nil
 end
@@ -282,6 +295,13 @@ function collectFunctions(statement: any, out: { any })
         collectExpr(statement.from, out)
         collectExpr(statement.to, out)
         collectExpr(statement.step, out)
+        for _, child in ipairs(statement.body) do
+            collectFunctions(child, out)
+        end
+    elseif kind == "ForIn" then
+        for _, value in ipairs(statement.values) do
+            collectExpr(value, out)
+        end
         for _, child in ipairs(statement.body) do
             collectFunctions(child, out)
         end
@@ -1111,6 +1131,41 @@ function Codegen:compileStat(node: any)
         builder:emitAD(OP.FORNLOOP, regs, 0)
         local endLabel = builder:emitLabel()
         builder:patchJump(prepLabel, endLabel)
+        builder:patchJump(backLabel, loopLabel)
+        for _, jump in ipairs(loop.breakJumps) do
+            builder:patchJump(jump, endLabel)
+        end
+        for _, jump in ipairs(loop.continueJumps) do
+            builder:patchJump(jump, continueLabel)
+        end
+        self.regTop = mark
+        self.loops[#self.loops] = nil
+    elseif kind == "ForIn" then
+        local loop = {
+            localOffset = self.regTop,
+            localOffsetContinue = self.regTop,
+            breakJumps = {},
+            continueJumps = {},
+        }
+        self.loops[#self.loops + 1] = loop
+        local mark = self.regTop
+        local regs = self:alloc(3)
+        self:compileExprList(regs, 3, node.values)
+        self:alloc(math.max(#node.vars, 2))
+        for index, localVariable in ipairs(node.vars) do
+            self.variables[localVariable] = regs + 3 + index - 1
+        end
+        local prepLabel = builder:emitLabel()
+        builder:emitAD(OP.FORGPREP, regs, 0)
+        local loopLabel = builder:emitLabel()
+        self:compileBlock(node.body)
+        self:closeLocals(loop.localOffset)
+        local continueLabel = builder:emitLabel()
+        local backLabel = builder:emitLabel()
+        builder:emitAD(OP.FORGLOOP, regs, 0)
+        builder:emitAux(#node.vars)
+        local endLabel = builder:emitLabel()
+        builder:patchJump(prepLabel, backLabel)
         builder:patchJump(backLabel, loopLabel)
         for _, jump in ipairs(loop.breakJumps) do
             builder:patchJump(jump, endLabel)

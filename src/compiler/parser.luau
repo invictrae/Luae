@@ -504,26 +504,44 @@ local function parseForStatement(): ast.Stat
     if checkSymbol(":") then
         fail(peek(), "Type annotations are not supported yet")
     end
-    if not checkSymbol("=") then
-        fail(peek(), "Generic for loops are not supported yet")
+    if checkSymbol("=") then
+        advance()
+        local from = parseExpr(0)
+        expectSymbol(",")
+        local to = parseExpr(0)
+        local step = nil
+        if matchSymbol(",") then
+            step = parseExpr(0)
+        end
+        expectKeyword("do")
+        loopDepth += 1
+        pushScope()
+        local variable = declare(name.value, name.line)
+        local body = parseBlock({ ["end"] = true })
+        popScope()
+        loopDepth -= 1
+        expectKeyword("end")
+        return ast.forStat(variable, from, to, step, body, line)
     end
-    advance()
-    local from = parseExpr(0)
-    expectSymbol(",")
-    local to = parseExpr(0)
-    local step = nil
-    if matchSymbol(",") then
-        step = parseExpr(0)
+
+    local names = { name }
+    while matchSymbol(",") do
+        names[#names + 1] = expectName()
     end
+    expectKeyword("in")
+    local values = parseExprList()
     expectKeyword("do")
     loopDepth += 1
     pushScope()
-    local variable = declare(name.value, name.line)
+    local vars = table.create(#names)
+    for index, variable in ipairs(names) do
+        vars[index] = declare(variable.value, variable.line)
+    end
     local body = parseBlock({ ["end"] = true })
     popScope()
     loopDepth -= 1
     expectKeyword("end")
-    return ast.forStat(variable, from, to, step, body, line)
+    return ast.forInStat(vars, values, body, line)
 end
 
 local function parseLocalStatement(): ast.Stat
