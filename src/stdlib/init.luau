@@ -519,13 +519,14 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
                     result = value ~= nil and value ~= false
                 end
                 vm.leaveNonYieldable()
-                -- shortcut: host tables expose no array capacity, so a length change stands in for upstream's sizearray check.
-                if raw.len(target) ~= count then
+                -- shortcut: host tables expose no array capacity, so length growth stands in for upstream's sizearray growth; in-range writes stay allowed.
+                if raw.len(target) > count then
                     vm.raiseLibrary(errors.tableModifiedDuringSort())
                 end
                 return result
             end
             local function swap(i: number, j: number)
+                -- shortcut: array writes bypass the readonly guard like upstream, but the host still rejects a table frozen mid-sort.
                 local temp = raw.get(target, i)
                 raw.set(target, i, raw.get(target, j))
                 raw.set(target, j, temp)
