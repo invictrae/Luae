@@ -255,6 +255,115 @@ expectOutput(
 )
 
 expectOutput(
+    "local a = {5, 2, 9, 1, 5, 6}\ntable.sort(a)\nprint(table.concat(a, ','))\n"
+        .. "local b = {5, 2, 9, 1, 5, 6}\ntable.sort(b, function(x, y) return x > y end)\nprint(table.concat(b, ','))",
+    "1,2,5,5,6,9\n9,6,5,5,2,1\n",
+    "sort with and without a comparator"
+)
+expectOutput(
+    "local a = {}\nfor i = 1, 200 do a[i] = i end\ntable.sort(a)\nprint(a[1], a[200], #a)\n"
+        .. "local b = {}\nfor i = 1, 200 do b[i] = 201 - i end\ntable.sort(b)\nprint(b[1], b[200])\n"
+        .. "local c = {'d', 'a', 'c', 'b', 'a'}\ntable.sort(c)\nprint(table.concat(c, ' '))",
+    "1\t200\t200\n1\t200\na a b c d\n",
+    "sort already sorted, reversed and duplicate input"
+)
+expectOutput(
+    "local a = {}\nlocal x = 12345\nfor i = 1, 500 do x = (x * 48271) % 2147483647 a[i] = x end\n"
+        .. "table.sort(a)\nlocal ok = true\nfor i = 2, 500 do if a[i - 1] > a[i] then ok = false end end\nprint(ok)",
+    "true\n",
+    "sort large pseudorandom input"
+)
+expectOutput(
+    "local mt = {__lt = function(x, y) return x.v < y.v end}\nlocal a = {}\n"
+        .. "for i = 1, 10 do a[i] = setmetatable({v = 11 - i}, mt) end\n"
+        .. "table.sort(a)\nlocal ok = true\nfor i = 1, 10 do if a[i].v ~= i then ok = false end end\nprint(ok)",
+    "true\n",
+    "sort honours __lt"
+)
+expectOutput(
+    "print(pcall(table.sort, {1, 'a'}))",
+    "false\tattempt to compare string < number\n",
+    "sort reports incomparable values"
+)
+expectOutput(
+    "print(pcall(table.sort, {4, 3, 2, 1}, function() return true end))",
+    "false\tinvalid order function for sorting\n",
+    "sort rejects an invalid order function"
+)
+expectOutput(
+    "local a = {3, 1, 2}\nprint(pcall(table.sort, a, function(x, y) a[4] = 1 return x < y end))",
+    "false\ttable modified during sorting\n",
+    "sort rejects a modifying comparator"
+)
+expectOutput(
+    "print(pcall(table.sort, table.freeze({2, 1})))",
+    "false\tattempt to modify a readonly table\n",
+    "sort rejects a frozen table"
+)
+expectOutput(
+    "print(pcall(table.sort))\nprint(pcall(table.sort, 'abc'))\nprint(pcall(table.sort, {}, 42))",
+    "false\tmissing argument #1 to 'sort' (table expected)\n"
+        .. "false\tinvalid argument #1 to 'sort' (table expected, got string)\n"
+        .. "false\tinvalid argument #2 to 'sort' (function expected, got number)\n",
+    "sort argument checks"
+)
+expectError(
+    "table.sort({4, 3, 2, 1}, function() return true end)",
+    "case:1: invalid order function for sorting",
+    "invalid order function names the caller line"
+)
+expectError(
+    "local a = {3, 1, 2}\ntable.sort(a, function(x, y) a[4] = 1 return x < y end)",
+    "case:2: table modified during sorting",
+    "modified table names the caller line"
+)
+expectError("table.sort({1, 'a'})", "attempt to compare string < number", "default comparator compare error")
+expectOutput(
+    [[
+local keys = {}
+local candidate = 0
+local nextKey = 0
+local t = table.create(100, 0)
+for k in t do
+    t[k] = k
+end
+table.sort(t, function(x, y)
+    if keys[x] == nil and keys[y] == nil then
+        if x == candidate then
+            keys[x] = nextKey
+        else
+            keys[y] = nextKey
+        end
+        nextKey += 1
+    end
+    if keys[x] == nil then
+        candidate = x
+        return true
+    end
+    if keys[y] == nil then
+        candidate = y
+        return false
+    end
+    return keys[x] < keys[y]
+end)
+local arr = table.create(#t)
+for k, v in t do
+    arr[v] = k
+end
+table.sort(arr)
+local ok = true
+for k in arr do
+    if arr[k] ~= k then
+        ok = false
+    end
+end
+print(ok)
+]],
+    "true\n",
+    "sort falls back to heap sort under a quicksort killer"
+)
+
+expectOutput(
     "local k = 'x'\nlocal t = {[k] = 1, y = 2, 3, 4, a = 1, a = 2}\nprint(t.x, t.y, t[1], t[2], t.a)",
     "1\t2\t3\t4\t2\n",
     "constructor order and duplicates"
