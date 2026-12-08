@@ -1,8 +1,9 @@
 local Builder = require("./builder")
+local bytecode = require("../bytecode")
 
 local codegen = {}
 
-local OP = Builder.OP
+local OP = bytecode.OP
 
 local ARITHMETIC = {
     add = OP.ADD,

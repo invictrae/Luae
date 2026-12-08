@@ -1,50 +1,11 @@
+local bytecode = require("../bytecode")
 local errors = require("./errors")
 local sandbox = require("../sandbox")
 
 local execute = {}
 
-local OP = {
-    LOADNIL = 2,
-    LOADB = 3,
-    LOADN = 4,
-    LOADK = 5,
-    MOVE = 6,
-    GETGLOBAL = 7,
-    SETGLOBAL = 8,
-    CLOSEUPVALS = 11,
-    GETTABLE = 13,
-    SETTABLE = 14,
-    GETTABLEKS = 15,
-    SETTABLEKS = 16,
-    GETTABLEN = 17,
-    SETTABLEN = 18,
-    CALL = 21,
-    RETURN = 22,
-    JUMP = 23,
-    JUMPBACK = 24,
-    JUMPIF = 25,
-    JUMPIFNOT = 26,
-    JUMPIFEQ = 27,
-    JUMPIFLE = 28,
-    JUMPIFLT = 29,
-    JUMPIFNOTEQ = 30,
-    JUMPIFNOTLE = 31,
-    JUMPIFNOTLT = 32,
-    ADD = 33,
-    SUB = 34,
-    MUL = 35,
-    DIV = 36,
-    MOD = 37,
-    POW = 38,
-    CONCAT = 49,
-    NOT = 50,
-    MINUS = 51,
-    LENGTH = 52,
-    FORNPREP = 56,
-    FORNLOOP = 57,
-    PREPVARARGS = 65,
-    IDIV = 81,
-}
+local OP = bytecode.OP
+local decodeD = bytecode.decodeD
 
 local ARITHMETIC = {
     [OP.ADD] = {
@@ -250,14 +211,6 @@ local function concatenate(context: any, left: any, right: any): string
     fail(context, string.format("attempt to concatenate %s with %s", typeName(left), typeName(right)))
 end
 
-local function signedD(word: number): number
-    local d = math.floor(word / 65536) % 65536
-    if d >= 32768 then
-        return d - 65536
-    end
-    return d
-end
-
 local function prepareForNumbers(context: any, registers: { any }, base: number)
     local limit = registers[base]
     local step = registers[base + 1]
@@ -303,10 +256,10 @@ local function run(context: any): any
             registers[a] = b ~= 0
             pc += 1 + c
         elseif op == OP.LOADN then
-            registers[a] = signedD(word)
+            registers[a] = decodeD(word)
             pc += 1
         elseif op == OP.LOADK then
-            registers[a] = constants[signedD(word) + 1]
+            registers[a] = constants[decodeD(word) + 1]
             pc += 1
         elseif op == OP.MOVE then
             registers[a] = registers[b]
@@ -362,16 +315,16 @@ local function run(context: any): any
             registers[a] = result
             pc += 1
         elseif op == OP.JUMP or op == OP.JUMPBACK then
-            pc += 1 + signedD(word)
+            pc += 1 + decodeD(word)
         elseif op == OP.JUMPIF then
             pc += 1
             if truthy(registers[a]) then
-                pc += signedD(word)
+                pc += decodeD(word)
             end
         elseif op == OP.JUMPIFNOT then
             pc += 1
             if not truthy(registers[a]) then
-                pc += signedD(word)
+                pc += decodeD(word)
             end
         elseif op == OP.JUMPIFEQ or op == OP.JUMPIFNOTEQ then
             local aux = code[pc + 1]
@@ -379,7 +332,7 @@ local function run(context: any): any
             if op == OP.JUMPIFNOTEQ then
                 matches = not matches
             end
-            pc += matches and (1 + signedD(word)) or 2
+            pc += matches and (1 + decodeD(word)) or 2
         elseif op == OP.JUMPIFLT or op == OP.JUMPIFLE or op == OP.JUMPIFNOTLT or op == OP.JUMPIFNOTLE then
             local aux = code[pc + 1]
             local inclusive = op == OP.JUMPIFLE or op == OP.JUMPIFNOTLE
@@ -388,7 +341,7 @@ local function run(context: any): any
             if negated then
                 result = not result
             end
-            pc += result and (1 + signedD(word)) or 2
+            pc += result and (1 + decodeD(word)) or 2
         elseif op == OP.CALL then
             local callee = registers[a]
             if type(callee) ~= "function" then
@@ -428,14 +381,14 @@ local function run(context: any): any
             local step = registers[a + 1]
             local index = registers[a + 2]
             local enter = if step > 0 then index <= limit else limit <= index
-            pc += enter and 1 or (1 + signedD(word))
+            pc += enter and 1 or (1 + decodeD(word))
         elseif op == OP.FORNLOOP then
             local limit = registers[a]
             local step = registers[a + 1]
             local index = registers[a + 2] + step
             registers[a + 2] = index
             if if step > 0 then index <= limit else limit <= index then
-                pc += 1 + signedD(word)
+                pc += 1 + decodeD(word)
             else
                 pc += 1
             end

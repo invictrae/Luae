@@ -1,53 +1,7 @@
+local bytecode = require("../bytecode")
+
 local Builder = {}
 Builder.__index = Builder
-
-local MAX_CONSTANT = 2 ^ 23
-local MAX_INSTRUCTION = 1000000000
-local MAX_STACK = 255
-
-local OP = {
-    LOADNIL = 2,
-    LOADB = 3,
-    LOADN = 4,
-    LOADK = 5,
-    MOVE = 6,
-    GETGLOBAL = 7,
-    SETGLOBAL = 8,
-    CLOSEUPVALS = 11,
-    GETTABLE = 13,
-    SETTABLE = 14,
-    GETTABLEKS = 15,
-    SETTABLEKS = 16,
-    GETTABLEN = 17,
-    SETTABLEN = 18,
-    CALL = 21,
-    RETURN = 22,
-    JUMP = 23,
-    JUMPBACK = 24,
-    JUMPIF = 25,
-    JUMPIFNOT = 26,
-    JUMPIFEQ = 27,
-    JUMPIFLE = 28,
-    JUMPIFLT = 29,
-    JUMPIFNOTEQ = 30,
-    JUMPIFNOTLE = 31,
-    JUMPIFNOTLT = 32,
-    ADD = 33,
-    SUB = 34,
-    MUL = 35,
-    DIV = 36,
-    MOD = 37,
-    POW = 38,
-    CONCAT = 49,
-    NOT = 50,
-    MINUS = 51,
-    LENGTH = 52,
-    FORNPREP = 56,
-    FORNLOOP = 57,
-    PREPVARARGS = 65,
-    IDIV = 81,
-}
-Builder.OP = OP
 
 local function fail(message: string): never
     error("luae: " .. message, 0)
@@ -154,9 +108,9 @@ local function writeProto(parts: { string }, proto: any)
     writeVarInt(parts, #proto.constants)
     for _, constant in ipairs(proto.constants) do
         writeByte(parts, constant.tag)
-        if constant.tag == 2 then
+        if constant.tag == bytecode.CONSTANT_TAG.NUMBER then
             parts[#parts + 1] = string.pack("<d", constant.value)
-        elseif constant.tag == 3 then
+        elseif constant.tag == bytecode.CONSTANT_TAG.STRING then
             writeVarInt(parts, constant.id)
         end
     end
@@ -238,7 +192,7 @@ function Builder:push(word: number)
     if self.current == nil then
         fail("emit called with no open function")
     end
-    if #self.current.code >= MAX_INSTRUCTION then
+    if #self.current.code >= bytecode.MAX_INSTRUCTION then
         fail("instruction count exceeds 1000000000")
     end
     self.current.code[#self.current.code + 1] = word
@@ -277,13 +231,13 @@ function Builder:addConstantString(value: string): number
     if id ~= nil then
         return id
     end
-    if #self.current.constants >= MAX_CONSTANT then
+    if #self.current.constants >= bytecode.MAX_CONSTANT then
         fail("constant table exceeds 8388608 entries")
     end
     id = #self.current.constants
     self.current.constantIds[key] = id
     self.current.constants[#self.current.constants + 1] = {
-        tag = 3,
+        tag = bytecode.CONSTANT_TAG.STRING,
         id = self:addString(value),
     }
     return id
@@ -302,13 +256,13 @@ function Builder:addConstantNumber(value: number): number
     if id ~= nil then
         return id
     end
-    if #self.current.constants >= MAX_CONSTANT then
+    if #self.current.constants >= bytecode.MAX_CONSTANT then
         fail("constant table exceeds 8388608 entries")
     end
     id = #self.current.constants
     self.current.constantIds[key] = id
     self.current.constants[#self.current.constants + 1] = {
-        tag = 2,
+        tag = bytecode.CONSTANT_TAG.NUMBER,
         value = value,
     }
     return id
@@ -343,7 +297,7 @@ function Builder:endFunction(maxstack: number): number
     if self.current == nil then
         fail("endFunction called with no open function")
     end
-    checkInteger(maxstack, "maxstacksize", 1, MAX_STACK)
+    checkInteger(maxstack, "maxstacksize", 1, bytecode.MAX_STACK)
     self.current.maxstack = maxstack
     self.current.hasLineInfo = #self.current.code > 0
     for _, line in ipairs(self.current.lines) do
@@ -371,8 +325,8 @@ function Builder:finalize(mainId: number): string
     end
 
     local parts = {}
-    writeByte(parts, 14)
-    writeByte(parts, 3)
+    writeByte(parts, bytecode.VERSION)
+    writeByte(parts, bytecode.TYPE_VERSION)
     writeVarInt(parts, #self.strings)
     for _, value in ipairs(self.strings) do
         writeVarInt(parts, #value)
