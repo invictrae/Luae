@@ -73,8 +73,24 @@ function ast.indexName(base: Expr, name: string, indexLine: number, line: number
     return node("IndexName", line, { base = base, name = name, indexLine = indexLine })
 end
 
-function ast.call(callee: Expr, arguments: { Expr }, line: number): any
-    return node("Call", line, { callee = callee, args = arguments })
+function ast.call(callee: Expr, arguments: { Expr }, line: number, selfCall: boolean?): any
+    return node("Call", line, { callee = callee, args = arguments, selfCall = selfCall == true })
+end
+
+function ast.vararg(line: number): any
+    return node("Vararg", line, {})
+end
+
+function ast.functionExpr(params: { Local }, vararg: boolean, body: { Stat }, line: number): any
+    return node("Function", line, { params = params, vararg = vararg, body = body })
+end
+
+function ast.tableConstructor(items: { any }, line: number): any
+    return node("Table", line, { items = items })
+end
+
+function ast.tableItem(kind: string, key: Expr?, value: Expr, line: number): any
+    return node("TableItem", line, { itemKind = kind, key = key, value = value })
 end
 
 function ast.localStat(vars: { Local }, values: { Expr }, line: number): any
@@ -91,6 +107,14 @@ end
 
 function ast.callStat(expr: Expr, line: number): any
     return node("CallStat", line, { expr = expr })
+end
+
+function ast.functionStat(target: Expr, func: Expr, line: number): any
+    return node("FunctionStat", line, { target = target, func = func })
+end
+
+function ast.localFunction(localVariable: Local, func: Expr, line: number): any
+    return node("LocalFunction", line, { localVar = localVariable, func = func })
 end
 
 function ast.doBlock(body: { Stat }, line: number): any

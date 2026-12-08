@@ -48,6 +48,7 @@ local tokens = {}
 local position = 1
 local scopes: { { [string]: ast.Local } } = {}
 local loopDepth = 0
+local varargFunctions: { boolean } = {}
 
 local function fail(token: any, message: string): never
     error({ line = token.line, message = message }, 0)
@@ -140,6 +141,8 @@ end
 local parseExpr: (number) -> ast.Expr
 local parseSuffixedExpr: () -> ast.Expr
 local parseIfStatementRest: (number) -> ast.Stat
+local parseFunctionBody: (boolean, string?, number?) -> ast.Expr
+local parseTableConstructor: (number) -> ast.Expr
 
 local function parseExprList(): { ast.Expr }
     local values = { parseExpr(0) }
@@ -177,6 +180,21 @@ local function parseIfExpr(): ast.Expr
     return parseIfExprRest(line)
 end
 
+local function parseSuffixArguments(): { ast.Expr }
+    local token = peek()
+    if token.kind == "symbol" and token.value == "(" then
+        advance()
+        return parseCallArguments()
+    elseif token.kind == "string" then
+        advance()
+        return { ast.string(token.value, token.line) }
+    elseif token.kind == "symbol" and token.value == "{" then
+        advance()
+        return { parseTableConstructor(token.line) }
+    end
+    fail(token, "Expected '('")
+end
+
 local function parseSuffixes(expr: ast.Expr): ast.Expr
     while true do
         local token = peek()
@@ -195,8 +213,14 @@ local function parseSuffixes(expr: ast.Expr): ast.Expr
         elseif token.kind == "string" then
             advance()
             expr = ast.call(expr, { ast.string(token.value, token.line) }, expr.line)
+        elseif token.kind == "symbol" and token.value == "{" then
+            advance()
+            expr = ast.call(expr, { parseTableConstructor(token.line) }, expr.line)
         elseif token.kind == "symbol" and token.value == ":" then
-            fail(token, "Method calls are not supported yet")
+            advance()
+            local name = expectName()
+            local callee = ast.indexName(expr, name.value, name.line, expr.line)
+            expr = ast.call(callee, parseSuffixArguments(), expr.line, true)
         elseif token.kind == "symbol" and token.value == "::" then
             fail(token, "Type assertions are not supported yet")
         else
@@ -227,7 +251,8 @@ local function parseSimpleExpr(): ast.Expr
         elseif token.value == "if" then
             return parseIfExpr()
         elseif token.value == "function" then
-            fail(token, "Functions are not supported yet")
+            advance()
+            return parseFunctionBody(false, nil, token.line)
         end
         fail(token, "Expected expression")
     elseif token.kind == "name" then
@@ -244,9 +269,14 @@ local function parseSimpleExpr(): ast.Expr
             expectSymbol(")")
             return ast.group(expr, token.line)
         elseif token.value == "{" then
-            fail(token, "Table constructors are not supported yet")
+            advance()
+            return parseTableConstructor(token.line)
         elseif token.value == "..." then
-            fail(token, "Varargs are not supported yet")
+            advance()
+            if varargFunctions[#varargFunctions] ~= true then
+                fail(token, "Cannot use '...' outside of a vararg function")
+            end
+            return ast.vararg(token.line)
         end
         fail(token, "Expected expression")
     end
@@ -312,6 +342,78 @@ end
 
 local function isLValue(expr: ast.Expr): boolean
     return expr.kind == "Local" or expr.kind == "Global" or expr.kind == "Index" or expr.kind == "IndexName"
+end
+
+function parseTableConstructor(line: number): ast.Expr
+    local items = {}
+    while not checkSymbol("}") do
+        local item
+        if checkSymbol("[") then
+            advance()
+            local key = parseExpr(0)
+            expectSymbol("]")
+            expectSymbol("=")
+            local value = parseExpr(0)
+            item = ast.tableItem("keyed", key, value, value.line)
+        elseif peek().kind == "name" and peek(1).kind == "symbol" and peek(1).value == "=" then
+            local name = advance()
+            advance()
+            local value = parseExpr(0)
+            item = ast.tableItem("record", ast.string(name.value, name.line), value, value.line)
+        else
+            local value = parseExpr(0)
+            item = ast.tableItem("list", nil, value, value.line)
+        end
+        items[#items + 1] = item
+        if not (matchSymbol(",") or matchSymbol(";")) then
+            break
+        end
+    end
+    expectSymbol("}")
+    return ast.tableConstructor(items, line)
+end
+
+function parseFunctionBody(hasself: boolean, _debugName: string?, functionLine: number?): ast.Expr
+    local line = functionLine or peek().line
+    expectSymbol("(")
+    pushScope()
+    local params = {}
+    if hasself then
+        params[1] = declare("self", line)
+    end
+    local vararg = false
+    if not checkSymbol(")") then
+        while true do
+            if checkSymbol("...") then
+                advance()
+                vararg = true
+                break
+            end
+            local name = expectName()
+            if checkSymbol(":") then
+                fail(peek(), "Type annotations are not supported yet")
+            end
+            params[#params + 1] = declare(name.value, name.line)
+            if not matchSymbol(",") then
+                break
+            end
+        end
+    end
+    expectSymbol(")")
+    if checkSymbol(":") then
+        fail(peek(), "Return type annotations are not supported yet")
+    end
+    local savedLoopDepth = loopDepth
+    loopDepth = 0
+    varargFunctions[#varargFunctions + 1] = vararg
+    pushScope()
+    local body = parseBlock({ ["end"] = true })
+    popScope()
+    varargFunctions[#varargFunctions] = nil
+    loopDepth = savedLoopDepth
+    expectKeyword("end")
+    popScope()
+    return ast.functionExpr(params, vararg, body, line)
 end
 
 local function parseExpressionStatement(): ast.Stat
@@ -427,7 +529,11 @@ end
 local function parseLocalStatement(): ast.Stat
     local line = advance().line
     if checkKeyword("function") then
-        fail(peek(), "Functions are not supported yet")
+        local keyword = advance()
+        local name = expectName()
+        local localVariable = declare(name.value, name.line)
+        local func = parseFunctionBody(false, name.value, keyword.line)
+        return ast.localFunction(localVariable, func, line)
     end
     local names = {}
     while true do
@@ -471,11 +577,41 @@ local function parseReturnStatement(): ast.Stat
     return ast.returnStat(values, token.line)
 end
 
+local function parseFunctionStatement(): ast.Stat
+    local line = advance().line
+    local name = expectName()
+    local target
+    local localVariable = resolve(name.value)
+    if localVariable ~= nil then
+        target = ast.localRef(localVariable, name.line)
+    else
+        target = ast.global(name.value, name.line)
+    end
+    local debugName = name.value
+    local hasself = false
+    while matchSymbol(".") do
+        local field = expectName()
+        target = ast.indexName(target, field.value, field.line, target.line)
+        debugName = field.value
+    end
+    if matchSymbol(":") then
+        local method = expectName()
+        target = ast.indexName(target, method.value, method.line, target.line)
+        debugName = method.value
+        hasself = true
+    end
+    local func = parseFunctionBody(hasself, debugName, line)
+    local stat = ast.functionStat(target, func, line)
+    return stat
+end
+
 function parseStatement(): ast.Stat
     local token = peek()
     if token.kind == "keyword" then
         if token.value == "local" then
             return parseLocalStatement()
+        elseif token.value == "function" then
+            return parseFunctionStatement()
         elseif token.value == "if" then
             return parseIfStatement()
         elseif token.value == "while" then
@@ -499,8 +635,6 @@ function parseStatement(): ast.Stat
             return ast.breakStat(token.line)
         elseif token.value == "return" then
             return parseReturnStatement()
-        elseif token.value == "function" then
-            fail(token, "Functions are not supported yet")
         end
         fail(token, "Expected statement")
     elseif token.kind == "name" then
@@ -527,6 +661,7 @@ function parser.parse(tokenList: { any }): ast.Expr
     position = 1
     scopes = {}
     loopDepth = 0
+    varargFunctions = { true }
     pushScope()
     local body = parseBlock({})
     local last = peek()
