@@ -33,6 +33,10 @@ function errors.truncate(body: string): string
     return body
 end
 
+function errors.located(source: string, line: number, body: string): string
+    return string.format("%s:%d: %s", source, line, body)
+end
+
 function errors.arithmetic(operation: string, left: string, right: string): string
     if left == right then
         return string.format("attempt to perform arithmetic (%s) on %s", operation, left)
