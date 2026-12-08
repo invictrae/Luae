@@ -1,33 +1,134 @@
 local ast = {}
 
-export type StringNode = {
-    kind: "string",
-    value: string,
-    line: number,
-}
-
-export type CallNode = {
-    kind: "call",
+export type Local = {
     name: string,
-    args: { StringNode },
     line: number,
 }
 
-function ast.call(name: string, arguments: { StringNode }, line: number): CallNode
+export type Expr = any
+export type Stat = any
+
+function ast.declareLocal(name: string, line: number): Local
     return {
-        kind = "call",
         name = name,
-        args = arguments,
         line = line,
     }
 end
 
-function ast.string(value: string, line: number): StringNode
-    return {
-        kind = "string",
-        value = value,
-        line = line,
-    }
+local function node(kind: string, line: number, fields: { [string]: any }): any
+    fields.kind = kind
+    fields.line = line
+    return fields
+end
+
+function ast.chunk(body: { Stat }, line: number): any
+    return node("Chunk", line, { body = body })
+end
+
+function ast.group(expr: Expr, line: number): any
+    return node("Group", line, { expr = expr })
+end
+
+function ast.nilExpr(line: number): any
+    return node("Nil", line, {})
+end
+
+function ast.boolean(value: boolean, line: number): any
+    return node("Boolean", line, { value = value })
+end
+
+function ast.number(value: number, line: number): any
+    return node("Number", line, { value = value })
+end
+
+function ast.string(value: string, line: number): any
+    return node("String", line, { value = value })
+end
+
+function ast.localRef(localVariable: Local, line: number): any
+    return node("Local", line, { localVar = localVariable })
+end
+
+function ast.global(name: string, line: number): any
+    return node("Global", line, { name = name })
+end
+
+function ast.unary(op: string, expr: Expr, line: number): any
+    return node("Unary", line, { op = op, expr = expr })
+end
+
+function ast.binary(op: string, left: Expr, right: Expr, line: number): any
+    return node("Binary", line, { op = op, left = left, right = right })
+end
+
+function ast.ifElse(condition: Expr, thenExpr: Expr, elseExpr: Expr, line: number): any
+    return node("IfElse", line, { condition = condition, thenExpr = thenExpr, elseExpr = elseExpr })
+end
+
+function ast.index(base: Expr, key: Expr, line: number): any
+    return node("Index", line, { base = base, key = key })
+end
+
+function ast.indexName(base: Expr, name: string, line: number): any
+    return node("IndexName", line, { base = base, name = name })
+end
+
+function ast.call(callee: Expr, arguments: { Expr }, line: number): any
+    return node("Call", line, { callee = callee, args = arguments })
+end
+
+function ast.localStat(vars: { Local }, values: { Expr }, line: number): any
+    return node("Local", line, { vars = vars, values = values })
+end
+
+function ast.assign(vars: { Expr }, values: { Expr }, line: number): any
+    return node("Assign", line, { vars = vars, values = values })
+end
+
+function ast.compoundAssign(variable: Expr, op: string, value: Expr, line: number): any
+    return node("CompoundAssign", line, { var = variable, op = op, value = value })
+end
+
+function ast.callStat(expr: Expr, line: number): any
+    return node("CallStat", line, { expr = expr })
+end
+
+function ast.doBlock(body: { Stat }, line: number): any
+    return node("Do", line, { body = body })
+end
+
+function ast.ifStat(condition: Expr, thenBody: { Stat }, elseBody: Stat?, line: number): any
+    return node("If", line, { condition = condition, thenBody = thenBody, elseBody = elseBody })
+end
+
+function ast.whileStat(condition: Expr, body: { Stat }, line: number): any
+    return node("While", line, { condition = condition, body = body })
+end
+
+function ast.repeatStat(body: { Stat }, condition: Expr, line: number): any
+    return node("Repeat", line, { body = body, condition = condition })
+end
+
+function ast.forStat(variable: Local, from: Expr, to: Expr, step: Expr?, body: { Stat }, line: number): any
+    return node("For", line, {
+        var = variable,
+        from = from,
+        to = to,
+        step = step,
+        body = body,
+    })
+end
+
+function ast.breakStat(line: number): any
+    return node("Break", line, {})
+end
+
+function ast.continueStat(line: number): any
+    return node("Continue", line, {})
+end
+
+function ast.returnStat(values: { Expr }?, line: number): any
+    return node("Return", line, { values = values })
 end
 
 return ast
