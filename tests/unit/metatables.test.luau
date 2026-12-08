@@ -111,6 +111,174 @@ expectOutput(
     "the string metatable is VM owned"
 )
 
+expectOutput(
+    "local t = setmetatable({}, { __index = function(_, k) return k .. '!' end })\nprint(t.foo, t.bar)\n"
+        .. "local base = { a = 1 }\nlocal mid = setmetatable({ b = 2 }, { __index = base })\n"
+        .. "local top = setmetatable({}, { __index = mid })\nprint(top.a, top.b, top.c)\n"
+        .. "local n = setmetatable({}, { __index = function(_, k) return k end })\nprint(n[nil])",
+    "foo!\tbar!\n1\t2\tnil\nnil\n",
+    "index chains through functions and tables"
+)
+
+expectOutput(
+    "print(pcall(function() return setmetatable({}, { __index = 5 }).k end))",
+    "false\tcase:1: attempt to index number with 'k'\n",
+    "an invalid __index repeats with its value"
+)
+
+expectOutput(
+    "local a, b = {}, {}\nsetmetatable(a, { __index = b })\nsetmetatable(b, { __index = a })\n"
+        .. "print(pcall(function() return a.x end))",
+    "false\tcase:4: '__index' chain too long; possible loop\n",
+    "an __index loop is cut at 100 steps"
+)
+
+expectOutput(
+    "local log = {}\nlocal t = setmetatable({}, { __newindex = function(_, k, v) log[k] = v end })\n"
+        .. "t.a = 1\nprint(log.a, rawget(t, 'a'))\nlocal target = {}\n"
+        .. "local chained = setmetatable({}, { __newindex = target })\nchained.b = 2\n"
+        .. "print(target.b, rawget(chained, 'b'))\n"
+        .. "local fixed = setmetatable({ x = 1 }, { __newindex = function() error('called') end })\n"
+        .. "fixed.x = 2\nprint(fixed.x)",
+    "1\tnil\n2\tnil\n2\n",
+    "newindex functions, tables and existing keys"
+)
+
+expectOutput(
+    "local a, b = {}, {}\nsetmetatable(a, { __newindex = b })\nsetmetatable(b, { __newindex = a })\n"
+        .. "print(pcall(function() a.x = 1 end))",
+    "false\tcase:4: '__newindex' chain too long; possible loop\n",
+    "a __newindex loop is cut at 100 steps"
+)
+
+expectOutput(
+    "local mt = { __add = function(a, b) return a.v + b.v end }\n"
+        .. "local a, b = setmetatable({ v = 1 }, mt), setmetatable({ v = 2 }, mt)\nprint(a + b)\n"
+        .. "local second = setmetatable({}, { __sub = function() return 'sub' end })\nprint(1 - second)\n"
+        .. "local first = setmetatable({}, { __mul = function() return 'first' end })\n"
+        .. "local other = setmetatable({}, { __mul = function() return 'second' end })\nprint(first * other)\n"
+        .. "print('2' + 3)\nlocal neg = setmetatable({ v = 7 }, { __unm = function(self) return -self.v end })\n"
+        .. "print(-neg)\nprint(pcall(function() return setmetatable({}, {}) + 1 end))",
+    "3\nsub\nfirst\n5\n-7\nfalse\tcase:12: attempt to perform arithmetic (add) on table and number\n",
+    "arithmetic metamethods and coercion"
+)
+
+expectOutput(
+    "local mt = { __lt = function(a, b) return a.v < b.v end, __le = function(a, b) return a.v <= b.v end }\n"
+        .. "local a, b = setmetatable({ v = 1 }, mt), setmetatable({ v = 2 }, mt)\n"
+        .. "print(a < b, a <= b, b < a)\n"
+        .. "local lt = { __lt = function(a, b) return a.v < b.v end }\n"
+        .. "local c, d = setmetatable({ v = 1 }, lt), setmetatable({ v = 1 }, lt)\nprint(c <= d)\n"
+        .. "local e = setmetatable({}, { __lt = function() return true end })\n"
+        .. "local f = setmetatable({}, { __lt = function() return true end })\n"
+        .. "print(pcall(function() return e < f end))\n"
+        .. "print(pcall(function() return {} < 1 end))",
+    "true\ttrue\tfalse\ntrue\nfalse\tcase:9: attempt to compare table < table\n"
+        .. "false\tcase:10: attempt to compare table < number\n",
+    "ordering metamethods need the same function on both sides"
+)
+
+expectOutput(
+    "local mt = { __eq = function() return true end }\n"
+        .. "local a, b = setmetatable({}, mt), setmetatable({}, mt)\nprint(a == b, a ~= b)\n"
+        .. "local always = { __eq = function() return false end }\nlocal c = setmetatable({}, always)\n"
+        .. "print(c == c, c ~= c)\nlocal d = setmetatable({}, { __eq = mt.__eq })\nprint(a == d)\n"
+        .. "local e = setmetatable({}, { __eq = function() return true end })\nprint(a == e)\nprint(a == 1)",
+    "true\tfalse\nfalse\ttrue\ntrue\nfalse\nfalse\n",
+    "equality metamethod rules"
+)
+
+expectOutput(
+    "local mt = { __concat = function(a, b)\n"
+        .. "if type(a) == 'table' then a = a.v end\nif type(b) == 'table' then b = b.v end\nreturn a .. b\nend }\n"
+        .. "local a, b = setmetatable({ v = 'a' }, mt), setmetatable({ v = 'b' }, mt)\n"
+        .. "print(a .. b .. 'c')\nlocal log = {}\n"
+        .. "local m1 = { __concat = function() log[#log + 1] = 'm1' return 'x' end }\n"
+        .. "local m2 = { __concat = function() log[#log + 1] = 'm2' return 'y' end }\n"
+        .. "local p, q = setmetatable({}, m1), setmetatable({}, m2)\n"
+        .. "print(p .. q .. 'z', table.concat(log, ','))\nprint(1 .. p)\n"
+        .. "print(pcall(function() return {} .. 1 end))",
+    "abc\nx\tm2,m1\nx\nfalse\tcase:14: attempt to concatenate table with number\n",
+    "concatenation is right associative and dispatches to either operand"
+)
+
+expectOutput(
+    "local t = setmetatable({ 1, 2, 3 }, { __len = function() return 42 end })\nprint(#t)\n"
+        .. "local u = newproxy(true)\ngetmetatable(u).__len = function() return 5 end\nprint(#u)\n"
+        .. "print(pcall(function() return #setmetatable({}, { __len = function() return 'x' end }) end))\n"
+        .. "print(pcall(function() return #setmetatable({}, { __len = 42 }) end))",
+    "42\n5\nfalse\tcase:6: '__len' must return a number\nfalse\tcase:7: attempt to call a number value\n",
+    "length metamethods"
+)
+
+expectOutput(
+    "local t = setmetatable({}, { __call = function(_, x) return x * 2 end })\nprint(t(21))\n"
+        .. "local u = newproxy(true)\ngetmetatable(u).__call = function(_, a, b) return a + b end\nprint(u(1, 2))\n"
+        .. "local handler = { __call = function(_, self2, x) return x + 1 end }\n"
+        .. "local bad = setmetatable({}, { __call = handler })\nprint(pcall(function() return bad(41) end))\n"
+        .. "print(pcall(function() return ({})() end))",
+    "42\n3\nfalse\tcase:8: attempt to call a table value\nfalse\tcase:9: attempt to call a table value\n",
+    "call metamethods and their errors"
+)
+
+expectOutput(
+    "local f = {}\nsetmetatable(f, { __iter = function(self)\nassert(self == f)\nreturn next, { 1, 2, 3 }\nend })\n"
+        .. "local total = 0\nfor v in f do total += v end\nprint(total)\n"
+        .. "local u = newproxy(true)\ngetmetatable(u).__iter = function() return next, { 4, 5 } end\n"
+        .. "total = 0\nfor v in u do total += v end\nprint(total)\n"
+        .. "local g = setmetatable({}, { __call = function(_, _, n) if n > 0 then return n - 1 end end })\n"
+        .. "total = 0\nfor n in g, nil, 5 do total += n end\nprint(total)\n"
+        .. "local none = setmetatable({}, { __iter = function() end })\n"
+        .. "print(pcall(function() for x in none do end end))\n"
+        .. "print(pcall(function() for x in 42 do end end))",
+    "6\n3\n10\nfalse\tcase:19: attempt to call a nil value\nfalse\tcase:20: attempt to iterate over a number value\n",
+    "iter metamethod order and errors"
+)
+
+expectOutput(
+    "local u = newproxy(true)\ngetmetatable(u).__namecall = function(self, arg) return 42 + arg end\n"
+        .. "print(u:Foo(10))\n"
+        .. "local t = setmetatable({ Foo = function() return 'method' end }, { __namecall = function() return 'namecall' end })\n"
+        .. "print(t:Foo())\n"
+        .. "local handler = setmetatable({}, { __call = function(_, self2, arg) return 42 + arg end })\n"
+        .. "local v = newproxy(true)\ngetmetatable(v).__namecall = handler\nprint(v:Bar(8))",
+    "52\nmethod\n50\n",
+    "namecall dispatch"
+)
+
+expectOutput(
+    "local u = newproxy(true)\ngetmetatable(u).__index = {}\nprint(pcall(function() u:Nope() end))\n"
+        .. "local v = newproxy(true)\ngetmetatable(v).__index = function() end\nprint(pcall(function() v:Nope() end))",
+    "false\tcase:3: attempt to call missing method 'Nope' of userdata\n"
+        .. "false\tcase:6: attempt to call missing method 'Nope' of userdata\n",
+    "namecall missing method errors"
+)
+
+expectOutput(
+    "local u = newproxy(true)\ngetmetatable(u).__index = function()\nerror('inside')\nend\n"
+        .. "print(pcall(function() u:X() end))",
+    "false\tcase:3: inside\n",
+    "an __index error keeps its own line"
+)
+
+expectOutput(
+    "local t = setmetatable({}, { __tostring = function() return 'T' end })\nprint(tostring(t))\nprint(t)\n"
+        .. "local n = setmetatable({}, { __tostring = function() return 42 end })\nprint(tostring(n))\n"
+        .. "print(pcall(tostring, setmetatable({}, { __tostring = function() return {} end })))\n"
+        .. "print(pcall(print, setmetatable({}, { __tostring = function() return {} end })))",
+    "T\nT\n42\nfalse\t'__tostring' must return a string\nfalse\t'__tostring' must return a string\n",
+    "tostring metamethod"
+)
+
+expectOutput(
+    "local t = setmetatable({}, { __newindex = function(self, k, v) rawset(self, k, v) end })\n"
+        .. "table.freeze(t)\nprint(pcall(function() t.a = 1 end))\n"
+        .. "local f = setmetatable({ x = 1 }, { __newindex = function() error('called') end })\n"
+        .. "table.freeze(f)\nprint(pcall(function() f.x = 2 end))",
+    "false\tattempt to modify a readonly table\nfalse\tcase:6: attempt to modify a readonly table\n",
+    "readonly checks on the raw write path"
+)
+
 do
     local marker = {}
     local adapter, lines = newAdapter()
@@ -121,13 +289,18 @@ do
         end,
     })
     local vec = lune.vector.create(1, 2, 3)
-    local script = assert(state:createScript("print(getmetatable(vec).marker == mt, typeof(vec))", {
-        chunkName = "=case",
-        capabilities = { vec = vec, mt = marker },
-    }))
+    local script = assert(
+        state:createScript(
+            "print(getmetatable(vec).marker == mt, typeof(vec))\nprint(pcall(function() return vec.x end))",
+            {
+                chunkName = "=case",
+                capabilities = { vec = vec, mt = marker },
+            }
+        )
+    )
     local ok, value = script:run()
     assert(ok == true, tostring(value))
-    assert(table.concat(lines) == "true\tvec\n", table.concat(lines))
+    assert(table.concat(lines) == "true\tvec\nfalse\tcase:2: attempt to index vec with 'x'\n", table.concat(lines))
 end
 
 print("metatables: ok")
