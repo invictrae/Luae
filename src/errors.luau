@@ -86,6 +86,30 @@ function errors.concatenate(left: string, right: string): string
     return string.format("attempt to concatenate %s with %s", left, right)
 end
 
+function errors.iterate(target: string): string
+    return "attempt to iterate over a " .. target .. " value"
+end
+
+function errors.invalidKeyToNext(): string
+    return "invalid key to 'next'"
+end
+
+function errors.tableOverflow(): string
+    return "table overflow"
+end
+
+function errors.concatValue(target: string, index: number): string
+    return string.format("invalid value (%s) at index %d in table for 'concat'", target, index)
+end
+
+function errors.wrongArgumentCount(name: string): string
+    return "wrong number of arguments to '" .. name .. "'"
+end
+
+function errors.tooManyUnpackResults(): string
+    return "too many results to unpack"
+end
+
 function errors.forValue(name: string, actual: string): string
     return string.format("invalid 'for' %s (number expected, got %s)", name, actual)
 end
