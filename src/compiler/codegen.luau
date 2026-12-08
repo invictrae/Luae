@@ -58,6 +58,7 @@ local function findContinueLine(statement: any): number?
     return nil
 end
 
+local findLocalUseStat
 local function findLocalUse(expr: any, locals: { any: boolean }): any?
     local kind = expr.kind
     if kind == "Local" then
@@ -91,6 +92,100 @@ local function findLocalUse(expr: any, locals: { any: boolean }): any?
         for _, item in ipairs(expr.items) do
             local found = item.key ~= nil and findLocalUse(item.key, locals) or nil
             found = found or findLocalUse(item.value, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+    elseif kind == "Function" then
+        for _, statement in ipairs(expr.body) do
+            local found = findLocalUseStat(statement, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+    end
+    return nil
+end
+
+function findLocalUseStat(statement: any, locals: { any: boolean }): any?
+    local kind = statement.kind
+    if kind == "Local" or kind == "Return" then
+        for _, value in ipairs(statement.values or {}) do
+            local found = findLocalUse(value, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+    elseif kind == "Assign" then
+        for _, value in ipairs(statement.values or {}) do
+            local found = findLocalUse(value, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+        for _, variable in ipairs(statement.vars) do
+            local found = findLocalUse(variable, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+    elseif kind == "LocalFunction" then
+        return findLocalUse(statement.func, locals)
+    elseif kind == "FunctionStat" then
+        return findLocalUse(statement.target, locals) or findLocalUse(statement.func, locals)
+    elseif kind == "CompoundAssign" then
+        return findLocalUse(statement.var, locals) or findLocalUse(statement.value, locals)
+    elseif kind == "CallStat" then
+        return findLocalUse(statement.expr, locals)
+    elseif kind == "Do" then
+        for _, child in ipairs(statement.body) do
+            local found = findLocalUseStat(child, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+    elseif kind == "If" then
+        local found = findLocalUse(statement.condition, locals)
+        if found ~= nil then
+            return found
+        end
+        for _, child in ipairs(statement.thenBody) do
+            found = findLocalUseStat(child, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+        if statement.elseBody ~= nil then
+            return findLocalUseStat(statement.elseBody, locals)
+        end
+    elseif kind == "While" then
+        local found = findLocalUse(statement.condition, locals)
+        if found ~= nil then
+            return found
+        end
+        for _, child in ipairs(statement.body) do
+            found = findLocalUseStat(child, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+    elseif kind == "Repeat" then
+        for _, child in ipairs(statement.body) do
+            local found = findLocalUseStat(child, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+        return findLocalUse(statement.condition, locals)
+    elseif kind == "For" then
+        local found = findLocalUse(statement.from, locals)
+            or findLocalUse(statement.to, locals)
+            or findLocalUse(statement.step, locals)
+        if found ~= nil then
+            return found
+        end
+        for _, child in ipairs(statement.body) do
+            found = findLocalUseStat(child, locals)
             if found ~= nil then
                 return found
             end
@@ -140,9 +235,16 @@ end
 
 function collectFunctions(statement: any, out: { any })
     local kind = statement.kind
-    if kind == "Local" or kind == "Assign" or kind == "Return" then
+    if kind == "Local" or kind == "Return" then
         for _, value in ipairs(statement.values or {}) do
             collectExpr(value, out)
+        end
+    elseif kind == "Assign" then
+        for _, value in ipairs(statement.values or {}) do
+            collectExpr(value, out)
+        end
+        for _, variable in ipairs(statement.vars) do
+            collectExpr(variable, out)
         end
     elseif kind == "LocalFunction" then
         collectExpr(statement.func, out)
