@@ -15,6 +15,7 @@ pin(errors.shortSource(string.rep("s", 300)), '[string "' .. string.rep("s", 241
 -- body truncation
 pin(errors.truncate(string.rep("a", 511)), string.rep("a", 511), "exact body")
 pin(errors.truncate(string.rep("a", 600)), string.rep("a", 511), "long body")
+pin(errors.located("case", 3, "boom"), "case:3: boom", "located body")
 
 -- runtime messages
 pin(

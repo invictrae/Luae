@@ -75,7 +75,7 @@ local function raiseVm(context: any, body: string): never
     local text = errors.truncate(body)
     local frame = context.frames[#context.frames]
     if frame ~= nil and frame.kind == "lua" then
-        text = string.format("%s:%d: %s", frame.source, frame.line or 0, text)
+        text = errors.located(frame.source, frame.line or 0, text)
     end
     error(text, 0)
 end
@@ -89,7 +89,7 @@ local function raiseLibrary(context: any, body: string): never
     local frame = frames[index]
     local text = errors.truncate(body)
     if frame ~= nil and frame.kind == "lua" and (frame.line or 0) > 0 then
-        text = string.format("%s:%d: %s", frame.source, frame.line, text)
+        text = errors.located(frame.source, frame.line, text)
     end
     error(text, 0)
 end
@@ -99,7 +99,7 @@ local function raiseErrorValue(context: any, value: any, level: number): never
         local text = tostring(value)
         local target = context.frames[#context.frames - level]
         if target ~= nil and target.kind == "lua" and (target.line or 0) > 0 then
-            text = string.format("%s:%d: %s", target.source, target.line, text)
+            text = errors.located(target.source, target.line, text)
         end
         value = text
     end
