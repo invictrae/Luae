@@ -1195,6 +1195,9 @@ function Codegen:compileFunction(node: any)
     self:resetFunctionState()
     local protoId = self.builder:beginFunction(#node.params, node.vararg)
     self.builder:setFunctionLine(node.line)
+    if self.debugLevel >= 1 and node.debugName ~= nil then
+        self.builder:setDebugFunctionName(node.debugName)
+    end
     self:emitLine(node)
     if node.vararg then
         self.builder:emitABC(OP.PREPVARARGS, #node.params, 0, 0)

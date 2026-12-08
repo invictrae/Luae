@@ -373,12 +373,12 @@ function parseTableConstructor(line: number): ast.Expr
     return ast.tableConstructor(items, line)
 end
 
-function parseFunctionBody(hasself: boolean, _debugName: string?, functionLine: number?): ast.Expr
+function parseFunctionBody(hasSelf: boolean, debugName: string?, functionLine: number?): ast.Expr
     local line = functionLine or peek().line
     expectSymbol("(")
     pushScope()
     local params = {}
-    if hasself then
+    if hasSelf then
         params[1] = declare("self", line)
     end
     local vararg = false
@@ -413,7 +413,7 @@ function parseFunctionBody(hasself: boolean, _debugName: string?, functionLine: 
     loopDepth = savedLoopDepth
     expectKeyword("end")
     popScope()
-    return ast.functionExpr(params, vararg, body, line)
+    return ast.functionExpr(params, vararg, body, line, debugName)
 end
 
 local function parseExpressionStatement(): ast.Stat
