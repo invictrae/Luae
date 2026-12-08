@@ -138,6 +138,11 @@ expectOutput(
     "varargs propagate through a return"
 )
 expectOutput(
+    "local function f(...)\n  local a, b = ...\n  return a, b\nend\nprint(f(1, 2))",
+    "1\t2\n",
+    "a fixed vararg read uses the frame's last register"
+)
+expectOutput(
     "local function f(...) return {...} end\nlocal t = f(1, 2, 3)\nprint(#t, t[1], t[2], t[3])",
     "3\t1\t2\t3\n",
     "varargs fill a constructor tail"
@@ -156,6 +161,10 @@ do
     assert(first == 1 and second == nil, "the main chunk varargs are wrong")
     local ok2, third = script:run()
     assert(ok2 == true and third == 0, "a main chunk call without arguments is wrong")
+
+    local fixed = scriptFor("local a, b = ...\nreturn a, b")
+    local ok3, a, b = fixed:run(7, 8)
+    assert(ok3 == true and a == 7 and b == 8, "a fixed read of main chunk varargs is wrong")
 end
 
 expectOutput(
