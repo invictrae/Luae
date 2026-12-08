@@ -331,12 +331,23 @@ function Codegen:compileExpr(node: any, target: number)
 end
 
 function Codegen:compileExprList(base: number, count: number, values: { any })
-    for index = 1, #values do
+    local filled = math.min(#values, count)
+    for index = 1, filled do
         self:compileExpr(values[index], base + index - 1)
+    end
+    for index = filled + 1, #values do
+        self:compileSideEffect(values[index])
     end
     for index = #values + 1, count do
         self.builder:emitABC(OP.LOADNIL, base + index - 1, 0, 0)
     end
+end
+
+function Codegen:compileSideEffect(node: any)
+    local mark = self.regTop
+    local reg = self:alloc(1)
+    self:compileExpr(node, reg)
+    self.regTop = mark
 end
 
 function Codegen:compileLValue(node: any): any
@@ -414,8 +425,7 @@ function Codegen:compileStat(node: any)
         for index, variable in ipairs(node.vars) do
             lvalues[index] = self:compileLValue(variable)
         end
-        local count = math.max(#node.vars, #node.values)
-        local regs = self:alloc(count)
+        local regs = self:alloc(#node.vars)
         self:compileExprList(regs, #node.vars, node.values)
         for index, lvalue in ipairs(lvalues) do
             self:assignValue(lvalue, regs + index - 1)
