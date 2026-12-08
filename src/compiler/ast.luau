@@ -143,6 +143,14 @@ function ast.forStat(variable: Local, from: Expr, to: Expr, step: Expr?, body: {
     })
 end
 
+function ast.forInStat(vars: { Local }, values: { Expr }, body: { Stat }, line: number): any
+    return node("ForIn", line, {
+        vars = vars,
+        values = values,
+        body = body,
+    })
+end
+
 function ast.breakStat(line: number): any
     return node("Break", line, {})
 end
