@@ -630,33 +630,7 @@ function execute.run(vm: any, module: any, environment: any, chunkName: string, 
         closures = vm.closures,
         frames = {},
     }
-    local main = {
-        proto = proto,
-        closure = nil,
-        pc = 1,
-        line = 0,
-        source = errors.shortSource(chunkName),
-        registers = table.create(proto.maxStack),
-        varargs = { n = 0 },
-        cells = {},
-        top = 0,
-        caller = nil,
-        returnA = 0,
-        returnCount = -1,
-    }
-    local count = args.n or 0
-    if proto.isVararg then
-        main.varargs.n = count
-        for index = 1, count do
-            main.varargs[index] = args[index]
-        end
-    else
-        local params = math.min(count, proto.numParams)
-        for index = 0, params - 1 do
-            main.registers[index] = args[index + 1]
-        end
-    end
-    context.frames[1] = main
+    pushFrame(context, { proto = proto }, args, 0, -1)
 
     local ok, result = xpcall(function()
         return runFrames(context)
