@@ -20,6 +20,13 @@ check: fmt-check lint portability
 unit:
     lune run tests/unit
 
+# Build after `just oracle-build`.
+probe-build:
+    c++ -O2 -std=c++17 -I build/upstream-0.749/VM/include -I build/upstream-0.749/Compiler/include -I build/upstream-0.749/Common/include -I build/upstream-0.749/Ast/include -I build/upstream-0.749/Bytecode/include tests/probe/main.cpp build/upstream-0.749/build-oracle/libLuau.Compiler.a build/upstream-0.749/build-oracle/libLuau.VM.a build/upstream-0.749/build-oracle/libLuau.Ast.a build/upstream-0.749/build-oracle/libLuau.Bytecode.a build/upstream-0.749/build-oracle/libLuau.Common.a -o build/probe.exe
+
+probe file *args:
+    .\build\probe.exe {{file}} {{args}}
+
 oracle-fetch *args:
     lune run tests/oracle/main.luau fetch {{args}}
 
