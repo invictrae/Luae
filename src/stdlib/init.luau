@@ -519,7 +519,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
                     result = value ~= nil and value ~= false
                 end
                 vm.leaveNonYieldable()
-                if raw.len(target) ~= count then
+                if raw.len(target) > count then
                     vm.raiseLibrary(errors.tableModifiedDuringSort())
                 end
                 return result
