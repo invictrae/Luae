@@ -158,6 +158,34 @@ function errors.errorInErrorHandling(): string
     return "error in error handling"
 end
 
+function errors.yieldBoundary(): string
+    return "attempt to yield across metamethod/C-call boundary"
+end
+
+function errors.cannotResume(status: string): string
+    return "cannot resume " .. status .. " coroutine"
+end
+
+function errors.cannotClose(status: string): string
+    return "cannot close " .. status .. " coroutine"
+end
+
+function errors.cannotRegisterFinalizerDead(): string
+    return "cannot register a finalizer on dead coroutine"
+end
+
+function errors.cannotRegisterFinalizerMain(): string
+    return "cannot register a finalizer on the main thread"
+end
+
+function errors.cannotRunFinalizersFromWrap(): string
+    return "cannot run finalizers from a wrapped coroutine"
+end
+
+function errors.coroutineYielded(): string
+    return "thread yielded unexpectedly"
+end
+
 function errors.missingArgument(index: number): string
     return string.format("missing argument #%d", index)
 end
