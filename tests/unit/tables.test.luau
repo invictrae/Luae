@@ -84,6 +84,18 @@ expectError("for x in 42 do end", "case:1: attempt to iterate over a number valu
 expectError("for x in nil do end", "case:1: attempt to iterate over a nil value", "nil is not iterable")
 expectError("for x in 'text' do end", "case:1: attempt to iterate over a string value", "strings are not iterable")
 
+expectOutput("print(tostring(nil), tostring(true), tostring(12))", "nil\ttrue\t12\n", "tostring primitives")
+expectOutput("print(pcall(tostring))", "false\tmissing argument #1\n", "tostring requires an argument")
+expectOutput(
+    "repeat\nfor k in {1} do continue end\nlocal x = 1\nuntil x == 1\nprint('done')",
+    "done\n",
+    "a nested generic-for continue does not count as the repeat continue"
+)
+expectOutput(
+    "repeat\nfor i = 1, 1 do continue end\nlocal x = 1\nuntil x == 1\nprint('done')",
+    "done\n",
+    "a nested numeric-for continue does not count as the repeat continue"
+)
 expectOutput(
     "local t = {}\nrawset(t, 'a', 1)\nprint(rawget(t, 'a'), rawlen({1, 2, 3}), rawlen('abc'), rawequal(t, t), rawequal({}, {}))",
     "1\t3\t3\ttrue\tfalse\n",

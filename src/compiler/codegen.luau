@@ -37,7 +37,7 @@ local function findContinueLine(statement: any): number?
     local kind = statement.kind
     if kind == "Continue" then
         return statement.line
-    elseif kind == "Do" or kind == "While" or kind == "Repeat" or kind == "For" or kind == "ForIn" then
+    elseif kind == "Do" then
         for _, child in ipairs(statement.body) do
             local line = findContinueLine(child)
             if line ~= nil then

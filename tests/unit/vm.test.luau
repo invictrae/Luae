@@ -197,6 +197,24 @@ do
 end
 
 do
+    local builder = Builder.new()
+    local functionId = builder:beginFunction(0, false)
+    builder:setFunctionLine(1)
+    builder:setDebugLine(1)
+    builder:emitABC(bytecode.OP.NEWTABLE, 0, 0, 0)
+    builder:emitAux(4294967295)
+    builder:emitABC(bytecode.OP.RETURN, 0, 1, 0)
+    builder:endFunction(1)
+    local blob = builder:finalize(functionId)
+
+    local state = Luae.createState(newAdapter())
+    local script = assert(state:loadScript(blob, { chunkName = "=hint" }))
+    local ok, message = script:run()
+    assert(ok == false, "an oversized NEWTABLE hint ran")
+    assert(message == "hint:1: table overflow", tostring(message))
+end
+
+do
     local state = Luae.createState(newAdapter())
     local first = assert(state:createScript('print("first")'))
     local second = assert(state:createScript('print("second")'))
