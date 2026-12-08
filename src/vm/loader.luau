@@ -151,9 +151,8 @@ local function validateCode(
             if target < 1 or target > sizeCode then
                 invalid("jump target out of range")
             end
-        elseif op == OP.FORGPREP or op == OP.FORGPREP_INEXT or op == OP.FORGPREP_NEXT then
-            local last = if op == OP.FORGPREP then a + 3 else a + 4
-            if last >= maxStack then
+        elseif op == OP.FORGPREP then
+            if a + 3 >= maxStack then
                 invalid("register out of range")
             end
             local target = pc + 1 + bytecode.decodeD(word)
@@ -166,7 +165,7 @@ local function validateCode(
             end
             local aux = code[pc + 1]
             local count = aux % 256
-            if count < 1 or (aux ~= count and aux ~= 2147483648 + count) then
+            if count < 1 or aux ~= count then
                 invalid("invalid FORGLOOP aux")
             end
             if a + 2 + count >= maxStack then

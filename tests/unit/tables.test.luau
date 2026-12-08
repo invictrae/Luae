@@ -143,7 +143,12 @@ expectOutput("print(select('#', table.unpack({1, 2}, 2, 1)))", "0\n", "empty unp
 expectOutput(
     "print(pcall(table.unpack, table.create(8000, 0)))",
     "false\ttoo many results to unpack\n",
-    "unpack result limit"
+    "unpack result limit through pcall"
+)
+expectError(
+    "local b = table.create(8000, 0)\nreturn table.unpack(b)",
+    "case:2: too many results to unpack",
+    "unpack result limit names the caller"
 )
 expectOutput(
     "local c = table.create(5)\nlocal d = table.create(3, 'x')\nprint(#c, #d, table.concat(d, ','))",
