@@ -419,14 +419,10 @@ local function invokeHostValue(context: any, callee: any, args: any): any
     return results
 end
 
-local function callPacked(context: any, callee: any, args: any): any
-    return invokeHostValue(context, callee, args)
-end
-
 local function protectedCall(context: any, kind: string, callee: any, args: any, handler: any): any
     local depth = #context.frames
     local ok, value = xpcall(function()
-        return callPacked(context, callee, args)
+        return invokeHostValue(context, callee, args)
     end, function(errorValue: any): any
         return errorValue
     end)
@@ -444,7 +440,7 @@ local function protectedCall(context: any, kind: string, callee: any, args: any,
         handlerArgs[1] = value
         context.handling += 1
         local handlerOk, handlerValue = xpcall(function()
-            return callPacked(context, handler, handlerArgs)
+            return invokeHostValue(context, handler, handlerArgs)
         end, function(errorValue: any): any
             return errorValue
         end)
