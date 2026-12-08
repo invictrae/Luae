@@ -113,11 +113,6 @@ local function renderTraceback(frames: { any }): string
     return table.concat(parts)
 end
 
-local function currentLine(context: any): number
-    local frame = context.frames[#context.frames]
-    return frame.line
-end
-
 local function fail(context: any, message: string): never
     local frame = context.frames[#context.frames]
     error(string.format("%s:%d: %s", frame.source, frame.line or 0, message), 0)
@@ -343,15 +338,7 @@ local function run(context: any): any
         elseif op == OP.SETTABLEN then
             setTable(context, registers[b], c + 1, registers[a])
             pc += 1
-        elseif
-            op == OP.ADD
-            or op == OP.SUB
-            or op == OP.MUL
-            or op == OP.DIV
-            or op == OP.IDIV
-            or op == OP.MOD
-            or op == OP.POW
-        then
+        elseif ARITHMETIC[op] ~= nil then
             registers[a] = arithmetic(context, registers[b], registers[c], ARITHMETIC[op])
             pc += 1
         elseif op == OP.NOT then
@@ -451,7 +438,7 @@ local function run(context: any): any
         elseif op == OP.PREPVARARGS then
             pc += 1
         else
-            error(string.format("%s:%d: unknown opcode %d", frame.source, currentLine(context), op), 0)
+            error(string.format("%s:%d: unknown opcode %d", frame.source, frame.line or 0, op), 0)
         end
     end
 end

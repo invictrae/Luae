@@ -146,6 +146,14 @@ local function invalid(detail: string): never
     error({ invalid = detail }, 0)
 end
 
+local function decodeD(word: number): number
+    local d = math.floor(word / 65536) % 65536
+    if d >= 32768 then
+        return d - 65536
+    end
+    return d
+end
+
 local function validateCode(
     code: { number },
     sizeCode: number,
@@ -173,10 +181,7 @@ local function validateCode(
             invalid("register out of range")
         end
         if op == 5 then
-            local d = math.floor(word / 65536) % 65536
-            if d >= 32768 then
-                d -= 65536
-            end
+            local d = decodeD(word)
             if d < 0 or d >= sizeK then
                 invalid("constant index out of range")
             end
@@ -220,11 +225,7 @@ local function validateCode(
                 invalid("LOADB skip out of range")
             end
         elseif op >= 23 and op <= 26 then
-            local d = math.floor(word / 65536) % 65536
-            if d >= 32768 then
-                d -= 65536
-            end
-            local target = pc + 1 + d
+            local target = pc + 1 + decodeD(word)
             if target < 1 or target > sizeCode then
                 invalid("jump target out of range")
             end
@@ -235,11 +236,7 @@ local function validateCode(
             if code[pc + 1] >= maxStack then
                 invalid("register out of range")
             end
-            local d = math.floor(word / 65536) % 65536
-            if d >= 32768 then
-                d -= 65536
-            end
-            local target = pc + 1 + d
+            local target = pc + 1 + decodeD(word)
             if target < 1 or target > sizeCode then
                 invalid("jump target out of range")
             end
@@ -248,11 +245,7 @@ local function validateCode(
             if a + 2 >= maxStack then
                 invalid("register out of range")
             end
-            local d = math.floor(word / 65536) % 65536
-            if d >= 32768 then
-                d -= 65536
-            end
-            local target = pc + 1 + d
+            local target = pc + 1 + decodeD(word)
             if target < 1 or target > sizeCode then
                 invalid("jump target out of range")
             end
