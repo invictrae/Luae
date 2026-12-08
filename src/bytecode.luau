@@ -28,8 +28,8 @@ local DEFINITIONS = {
     MOVE = { id = 6, form = "ABC", aux = false, implemented = true },
     GETGLOBAL = { id = 7, form = "AD", aux = true, implemented = true },
     SETGLOBAL = { id = 8, form = "AD", aux = true, implemented = true },
-    GETUPVAL = { id = 9 },
-    SETUPVAL = { id = 10 },
+    GETUPVAL = { id = 9, form = "ABC", aux = false, implemented = true },
+    SETUPVAL = { id = 10, form = "ABC", aux = false, implemented = true },
     CLOSEUPVALS = { id = 11, form = "ABC", aux = false, implemented = true },
     GETIMPORT = { id = 12 },
     GETTABLE = { id = 13, form = "ABC", aux = false, implemented = true },
@@ -38,8 +38,8 @@ local DEFINITIONS = {
     SETTABLEKS = { id = 16, form = "ABC", aux = true, implemented = true },
     GETTABLEN = { id = 17, form = "ABC", aux = false, implemented = true },
     SETTABLEN = { id = 18, form = "ABC", aux = false, implemented = true },
-    NEWCLOSURE = { id = 19 },
-    NAMECALL = { id = 20 },
+    NEWCLOSURE = { id = 19, form = "AD", aux = false, implemented = true },
+    NAMECALL = { id = 20, form = "ABC", aux = true, implemented = true },
     CALL = { id = 21, form = "ABC", aux = false, implemented = true },
     RETURN = { id = 22, form = "ABC", aux = false, implemented = true },
     JUMP = { id = 23, form = "AD", aux = false, implemented = true },
@@ -72,9 +72,9 @@ local DEFINITIONS = {
     NOT = { id = 50, form = "ABC", aux = false, implemented = true },
     MINUS = { id = 51, form = "ABC", aux = false, implemented = true },
     LENGTH = { id = 52, form = "ABC", aux = false, implemented = true },
-    NEWTABLE = { id = 53 },
+    NEWTABLE = { id = 53, form = "ABC", aux = true, implemented = true },
     DUPTABLE = { id = 54 },
-    SETLIST = { id = 55 },
+    SETLIST = { id = 55, form = "ABC", aux = true, implemented = true },
     FORNPREP = { id = 56, form = "AD", aux = false, implemented = true },
     FORNLOOP = { id = 57, form = "AD", aux = false, implemented = true },
     FORGLOOP = { id = 58 },
@@ -82,14 +82,14 @@ local DEFINITIONS = {
     FASTCALL3 = { id = 60 },
     FORGPREP_NEXT = { id = 61 },
     NATIVECALL = { id = 62 },
-    GETVARARGS = { id = 63 },
+    GETVARARGS = { id = 63, form = "ABC", aux = false, implemented = true },
     DUPCLOSURE = { id = 64 },
     PREPVARARGS = { id = 65, form = "ABC", aux = false, implemented = true },
     LOADKX = { id = 66 },
     JUMPX = { id = 67 },
     FASTCALL = { id = 68 },
     COVERAGE = { id = 69 },
-    CAPTURE = { id = 70 },
+    CAPTURE = { id = 70, form = "ABC", aux = false, implemented = true },
     SUBRK = { id = 71 },
     DIVRK = { id = 72 },
     FASTCALL1 = { id = 73 },
@@ -126,6 +126,12 @@ for name, descriptor in pairs(DEFINITIONS) do
 end
 
 bytecode.OP = OP
+
+bytecode.CAPTURE = {
+    VAL = 0,
+    REF = 1,
+    UPVAL = 2,
+}
 
 function bytecode.describe(op: number): any?
     return INSTRUCTIONS[op + 1]
