@@ -48,6 +48,7 @@ end
 expectResults("return pcall(function(a, b) return a, b, 42 end, 1, 2)", { true, 1, 2, 42 }, "pcall success")
 expectResults("return pcall(function() error('x') end)", { false, "case:1: x" }, "pcall failure")
 expectResults("return pcall(function() error('x', 0) end)", { false, "x" }, "pcall unprotected value")
+expectResults("return pcall(function() error('x', -1) end)", { false, "x" }, "negative error level")
 expectResults(
     "return pcall(function() return pcall(function() error('in') end) end)",
     { true, false, "case:1: in" },
