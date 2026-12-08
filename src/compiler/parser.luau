@@ -532,6 +532,8 @@ function parseStatement(): ast.Stat
             end
         end
         return parseExpressionStatement()
+    elseif token.kind == "symbol" and token.value == "(" then
+        return parseExpressionStatement()
     end
     fail(token, "Expected statement")
 end
