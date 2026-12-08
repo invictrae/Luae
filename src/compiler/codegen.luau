@@ -20,6 +20,64 @@ local UNARY = {
     length = OP.LENGTH,
 }
 
+local function findContinueLine(statement: any): number?
+    local kind = statement.kind
+    if kind == "Continue" then
+        return statement.line
+    elseif kind == "Do" or kind == "While" or kind == "Repeat" or kind == "For" then
+        for _, child in ipairs(statement.body) do
+            local line = findContinueLine(child)
+            if line ~= nil then
+                return line
+            end
+        end
+    elseif kind == "If" then
+        for _, child in ipairs(statement.thenBody) do
+            local line = findContinueLine(child)
+            if line ~= nil then
+                return line
+            end
+        end
+        if statement.elseBody ~= nil then
+            return findContinueLine(statement.elseBody)
+        end
+    end
+    return nil
+end
+
+local function findLocalUse(expr: any, locals: { any: boolean }): any?
+    local kind = expr.kind
+    if kind == "Local" then
+        if locals[expr.localVar] then
+            return expr.localVar
+        end
+    elseif kind == "Group" or kind == "Unary" then
+        return findLocalUse(expr.expr, locals)
+    elseif kind == "Binary" then
+        return findLocalUse(expr.left, locals) or findLocalUse(expr.right, locals)
+    elseif kind == "IfElse" then
+        return findLocalUse(expr.condition, locals)
+            or findLocalUse(expr.thenExpr, locals)
+            or findLocalUse(expr.elseExpr, locals)
+    elseif kind == "Index" then
+        return findLocalUse(expr.base, locals) or findLocalUse(expr.key, locals)
+    elseif kind == "IndexName" then
+        return findLocalUse(expr.base, locals)
+    elseif kind == "Call" then
+        local found = findLocalUse(expr.callee, locals)
+        if found ~= nil then
+            return found
+        end
+        for _, argument in ipairs(expr.args) do
+            found = findLocalUse(argument, locals)
+            if found ~= nil then
+                return found
+            end
+        end
+    end
+    return nil
+end
+
 local Codegen = {}
 Codegen.__index = Codegen
 
@@ -30,6 +88,7 @@ function Codegen.new(options: { debugLevel: number }): any
         regTop = 0,
         maxRegTop = 0,
         variables = {},
+        captured = {},
         loops = {},
     }, Codegen)
 end
@@ -56,8 +115,22 @@ function Codegen:alloc(count: number): number
     return reg
 end
 
-function Codegen:closeLocals(_offset: number)
-    -- Captured locals land here with ticket 27; nothing captures registers yet.
+function Codegen:closeLocals(offset: number)
+    local first = nil
+    for reg in pairs(self.captured) do
+        if reg >= offset and (first == nil or reg < first) then
+            first = reg
+        end
+    end
+    if first == nil then
+        return
+    end
+    self.builder:emitABC(OP.CLOSEUPVALS, first, 0, 0)
+    for reg in pairs(self.captured) do
+        if reg >= offset then
+            self.captured[reg] = nil
+        end
+    end
 end
 
 function Codegen:compileBlock(body: { any })
@@ -293,6 +366,7 @@ function Codegen:compileExpr(node: any, target: number)
     elseif kind == "IndexName" then
         local mark = self.regTop
         local base = self:compileExprAuto(node.base)
+        self:setLine(node.indexLine)
         builder:emitABC(OP.GETTABLEKS, target, base, 0)
         builder:emitAux(builder:addConstantString(node.name))
         self.regTop = mark
@@ -407,6 +481,40 @@ function Codegen:assignValue(lvalue: any, source: number)
     end
 end
 
+function Codegen:validateContinueUntil(node: any)
+    local first: any = nil
+    for index, statement in ipairs(node.body) do
+        local line = findContinueLine(statement)
+        if line ~= nil then
+            first = { index = index, line = line }
+            break
+        end
+    end
+    if first == nil then
+        return
+    end
+    local after: { any: boolean } = {}
+    for index = first.index + 1, #node.body do
+        local statement = node.body[index]
+        if statement.kind == "Local" then
+            for _, localVariable in ipairs(statement.vars) do
+                after[localVariable] = true
+            end
+        end
+    end
+    local used = findLocalUse(node.condition, after)
+    if used ~= nil then
+        error({
+            line = node.condition.line,
+            message = string.format(
+                "Local %s used in the repeat..until condition is undefined because continue statement on line %d jumps over it",
+                used.name,
+                first.line
+            ),
+        }, 0)
+    end
+end
+
 function Codegen:compileStat(node: any)
     self:emitLine(node)
     local kind = node.kind
@@ -481,7 +589,12 @@ function Codegen:compileStat(node: any)
             end
         end
     elseif kind == "While" then
-        local loop = { localOffset = self.regTop, breakJumps = {}, continueJumps = {} }
+        local loop = {
+            localOffset = self.regTop,
+            localOffsetContinue = self.regTop,
+            breakJumps = {},
+            continueJumps = {},
+        }
         self.loops[#self.loops + 1] = loop
         local loopLabel = builder:emitLabel()
         local elseJumps = {}
@@ -503,7 +616,14 @@ function Codegen:compileStat(node: any)
         end
         self.loops[#self.loops] = nil
     elseif kind == "Repeat" then
-        local loop = { localOffset = self.regTop, breakJumps = {}, continueJumps = {} }
+        self:validateContinueUntil(node)
+        local loop = {
+            localOffset = self.regTop,
+            localOffsetContinue = self.regTop,
+            breakJumps = {},
+            continueJumps = {},
+            isRepeat = true,
+        }
         self.loops[#self.loops + 1] = loop
         local mark = self.regTop
         local loopLabel = builder:emitLabel()
@@ -531,7 +651,12 @@ function Codegen:compileStat(node: any)
         end
         self.loops[#self.loops] = nil
     elseif kind == "For" then
-        local loop = { localOffset = self.regTop, breakJumps = {}, continueJumps = {} }
+        local loop = {
+            localOffset = self.regTop,
+            localOffsetContinue = self.regTop,
+            breakJumps = {},
+            continueJumps = {},
+        }
         self.loops[#self.loops + 1] = loop
         local mark = self.regTop
         local regs = self:alloc(3)
@@ -571,7 +696,11 @@ function Codegen:compileStat(node: any)
         loop.breakJumps[#loop.breakJumps + 1] = label
     elseif kind == "Continue" then
         local loop = self.loops[#self.loops]
-        self:closeLocals(loop.localOffset)
+        if loop.isRepeat and loop.continueOffset == nil then
+            loop.localOffsetContinue = self.regTop
+            loop.continueOffset = true
+        end
+        self:closeLocals(loop.localOffsetContinue)
         local label = builder:emitLabel()
         builder:emitAD(OP.JUMP, 0, 0)
         loop.continueJumps[#loop.continueJumps + 1] = label

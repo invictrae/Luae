@@ -183,7 +183,7 @@ local function parseSuffixes(expr: ast.Expr): ast.Expr
         if token.kind == "symbol" and token.value == "." then
             advance()
             local name = expectName()
-            expr = ast.indexName(expr, name.value, expr.line)
+            expr = ast.indexName(expr, name.value, name.line, expr.line)
         elseif token.kind == "symbol" and token.value == "[" then
             advance()
             local key = parseExpr(0)

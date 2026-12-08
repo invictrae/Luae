@@ -108,6 +108,7 @@ local IMPLEMENTED = {
     [6] = true,
     [7] = true,
     [8] = true,
+    [11] = true,
     [13] = true,
     [14] = true,
     [15] = true,
