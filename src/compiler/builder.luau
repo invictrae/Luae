@@ -339,12 +339,6 @@ function Builder:patchJump(label: number, target: number)
     self.current.code[label + 1] = op + a * 256 + (if d < 0 then d + 65536 else d) * 65536
 end
 
-function Builder:patchJumps(labels: { number }, target: number)
-    for _, label in ipairs(labels) do
-        self:patchJump(label, target)
-    end
-end
-
 function Builder:endFunction(maxstack: number): number
     if self.current == nil then
         fail("endFunction called with no open function")
