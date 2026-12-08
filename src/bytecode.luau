@@ -1,0 +1,142 @@
+-- The v14 bytecode vocabulary shared by the compiler and the VM.
+
+local bytecode = {}
+
+bytecode.VERSION = 14
+bytecode.TYPE_VERSION = 3
+bytecode.MIN_TYPE_VERSION = 1
+bytecode.MAX_TYPE_VERSION = 3
+
+bytecode.MAX_STACK = 255
+bytecode.MAX_CONSTANT = 2 ^ 23
+bytecode.MAX_INSTRUCTION = 1000000000
+
+bytecode.CONSTANT_TAG = {
+    NIL = 0,
+    BOOLEAN = 1,
+    NUMBER = 2,
+    STRING = 3,
+}
+
+local DEFINITIONS = {
+    NOP = { id = 0 },
+    BREAK = { id = 1 },
+    LOADNIL = { id = 2, form = "ABC", aux = false, implemented = true },
+    LOADB = { id = 3, form = "ABC", aux = false, implemented = true },
+    LOADN = { id = 4, form = "AD", aux = false, implemented = true },
+    LOADK = { id = 5, form = "AD", aux = false, implemented = true },
+    MOVE = { id = 6, form = "ABC", aux = false, implemented = true },
+    GETGLOBAL = { id = 7, form = "AD", aux = true, implemented = true },
+    SETGLOBAL = { id = 8, form = "AD", aux = true, implemented = true },
+    GETUPVAL = { id = 9 },
+    SETUPVAL = { id = 10 },
+    CLOSEUPVALS = { id = 11, form = "ABC", aux = false, implemented = true },
+    GETIMPORT = { id = 12 },
+    GETTABLE = { id = 13, form = "ABC", aux = false, implemented = true },
+    SETTABLE = { id = 14, form = "ABC", aux = false, implemented = true },
+    GETTABLEKS = { id = 15, form = "ABC", aux = true, implemented = true },
+    SETTABLEKS = { id = 16, form = "ABC", aux = true, implemented = true },
+    GETTABLEN = { id = 17, form = "ABC", aux = false, implemented = true },
+    SETTABLEN = { id = 18, form = "ABC", aux = false, implemented = true },
+    NEWCLOSURE = { id = 19 },
+    NAMECALL = { id = 20 },
+    CALL = { id = 21, form = "ABC", aux = false, implemented = true },
+    RETURN = { id = 22, form = "ABC", aux = false, implemented = true },
+    JUMP = { id = 23, form = "AD", aux = false, implemented = true },
+    JUMPBACK = { id = 24, form = "AD", aux = false, implemented = true },
+    JUMPIF = { id = 25, form = "AD", aux = false, implemented = true },
+    JUMPIFNOT = { id = 26, form = "AD", aux = false, implemented = true },
+    JUMPIFEQ = { id = 27, form = "AD", aux = true, implemented = true },
+    JUMPIFLE = { id = 28, form = "AD", aux = true, implemented = true },
+    JUMPIFLT = { id = 29, form = "AD", aux = true, implemented = true },
+    JUMPIFNOTEQ = { id = 30, form = "AD", aux = true, implemented = true },
+    JUMPIFNOTLE = { id = 31, form = "AD", aux = true, implemented = true },
+    JUMPIFNOTLT = { id = 32, form = "AD", aux = true, implemented = true },
+    ADD = { id = 33, form = "ABC", aux = false, implemented = true },
+    SUB = { id = 34, form = "ABC", aux = false, implemented = true },
+    MUL = { id = 35, form = "ABC", aux = false, implemented = true },
+    DIV = { id = 36, form = "ABC", aux = false, implemented = true },
+    MOD = { id = 37, form = "ABC", aux = false, implemented = true },
+    POW = { id = 38, form = "ABC", aux = false, implemented = true },
+    ADDK = { id = 39 },
+    SUBK = { id = 40 },
+    MULK = { id = 41 },
+    DIVK = { id = 42 },
+    MODK = { id = 43 },
+    POWK = { id = 44 },
+    AND = { id = 45 },
+    OR = { id = 46 },
+    ANDK = { id = 47 },
+    ORK = { id = 48 },
+    CONCAT = { id = 49, form = "ABC", aux = false, implemented = true },
+    NOT = { id = 50, form = "ABC", aux = false, implemented = true },
+    MINUS = { id = 51, form = "ABC", aux = false, implemented = true },
+    LENGTH = { id = 52, form = "ABC", aux = false, implemented = true },
+    NEWTABLE = { id = 53 },
+    DUPTABLE = { id = 54 },
+    SETLIST = { id = 55 },
+    FORNPREP = { id = 56, form = "AD", aux = false, implemented = true },
+    FORNLOOP = { id = 57, form = "AD", aux = false, implemented = true },
+    FORGLOOP = { id = 58 },
+    FORGPREP_INEXT = { id = 59 },
+    FASTCALL3 = { id = 60 },
+    FORGPREP_NEXT = { id = 61 },
+    NATIVECALL = { id = 62 },
+    GETVARARGS = { id = 63 },
+    DUPCLOSURE = { id = 64 },
+    PREPVARARGS = { id = 65, form = "ABC", aux = false, implemented = true },
+    LOADKX = { id = 66 },
+    JUMPX = { id = 67 },
+    FASTCALL = { id = 68 },
+    COVERAGE = { id = 69 },
+    CAPTURE = { id = 70 },
+    SUBRK = { id = 71 },
+    DIVRK = { id = 72 },
+    FASTCALL1 = { id = 73 },
+    FASTCALL2 = { id = 74 },
+    FASTCALL2K = { id = 75 },
+    FORGPREP = { id = 76 },
+    JUMPXEQKNIL = { id = 77 },
+    JUMPXEQKB = { id = 78 },
+    JUMPXEQKN = { id = 79 },
+    JUMPXEQKS = { id = 80 },
+    IDIV = { id = 81, form = "ABC", aux = false, implemented = true },
+    IDIVK = { id = 82 },
+    GETUDATAKS = { id = 83 },
+    SETUDATAKS = { id = 84 },
+    NAMECALLUDATA = { id = 85 },
+    NEWCLASSMEMBER = { id = 86 },
+    CALLFB = { id = 87 },
+    CMPPROTO = { id = 88 },
+    FASTPCALL = { id = 89 },
+    NEWCLASS = { id = 90 },
+    CONSTRUCT = { id = 91 },
+    FINCONSTRUCT = { id = 92 },
+    GETPRIVATEFIELD = { id = 93 },
+    SETPRIVATEFIELD = { id = 94 },
+}
+
+local OP = {}
+local INSTRUCTIONS = {}
+for name, descriptor in pairs(DEFINITIONS) do
+    descriptor.name = name
+    descriptor.implemented = descriptor.implemented == true
+    OP[name] = descriptor.id
+    INSTRUCTIONS[descriptor.id + 1] = descriptor
+end
+
+bytecode.OP = OP
+
+function bytecode.describe(op: number): any?
+    return INSTRUCTIONS[op + 1]
+end
+
+function bytecode.decodeD(word: number): number
+    local d = math.floor(word / 65536) % 65536
+    if d >= 32768 then
+        return d - 65536
+    end
+    return d
+end
+
+return bytecode
