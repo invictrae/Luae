@@ -5,7 +5,10 @@ local sandbox = require("../sandbox")
 local execute = {}
 
 local OP = bytecode.OP
+local CAPTURE = bytecode.CAPTURE
 local decodeD = bytecode.decodeD
+
+local MAX_FRAMES = 20000
 
 local ARITHMETIC = {
     [OP.ADD] = {
@@ -232,99 +235,317 @@ local function prepareForNumbers(context: any, registers: { any }, base: number)
     registers[base + 1] = converted
 end
 
-local function run(context: any): any
-    local frame = context.frames[#context.frames]
-    local proto = frame.proto
-    local registers = frame.registers
-    local code = proto.code
-    local constants = proto.constants
-    local pc = 1
+local function getCell(frame: any, reg: number): any
+    local cell = frame.cells[reg]
+    if cell == nil then
+        cell = { open = true, frame = frame, reg = reg }
+        frame.cells[reg] = cell
+    end
+    return cell
+end
 
-    while true do
-        frame.pc = pc
+local function readCell(cell: any): any
+    if cell.open then
+        return cell.frame.registers[cell.reg]
+    end
+    return cell.value
+end
+
+local function writeCell(cell: any, value: any)
+    if cell.open then
+        cell.frame.registers[cell.reg] = value
+    else
+        cell.value = value
+    end
+end
+
+local function closeCell(cell: any)
+    if cell.open then
+        cell.value = cell.frame.registers[cell.reg]
+        cell.open = false
+        cell.frame = nil
+        cell.reg = nil
+    end
+end
+
+local function closeCells(frame: any, offset: number)
+    for reg, cell in pairs(frame.cells) do
+        if reg >= offset then
+            closeCell(cell)
+            frame.cells[reg] = nil
+        end
+    end
+end
+
+local runFrames
+local invokeClosure
+
+local function makeClosure(context: any, proto: any, upvalues: { any }): any
+    local metadata = {
+        proto = proto,
+        upvalues = upvalues,
+    }
+    local trampoline = function(...: any): ...any
+        return invokeClosure(context, metadata, table.pack(...))
+    end
+    metadata.closure = trampoline
+    context.closures[trampoline] = metadata
+    return trampoline
+end
+
+local function pushFrame(context: any, metadata: any, args: any, returnA: number, returnCount: number): any
+    local proto = metadata.proto
+    local frames = context.frames
+    if #frames >= MAX_FRAMES then
+        fail(context, "stack overflow")
+    end
+    local registers = table.create(proto.maxStack)
+    local count = args.n or 0
+    local params = math.min(count, proto.numParams)
+    for index = 0, params - 1 do
+        registers[index] = args[index + 1]
+    end
+    local varargs = { n = 0 }
+    if proto.isVararg and count > proto.numParams then
+        varargs.n = count - proto.numParams
+        for index = 1, varargs.n do
+            varargs[index] = args[proto.numParams + index]
+        end
+    end
+    local frame = {
+        proto = proto,
+        closure = metadata.closure or nil,
+        pc = 1,
+        line = 0,
+        source = errors.shortSource(context.chunkName),
+        name = proto.debugName,
+        registers = registers,
+        varargs = varargs,
+        cells = {},
+        top = 0,
+        caller = frames[#frames],
+        returnA = returnA,
+        returnCount = returnCount,
+    }
+    frames[#frames + 1] = frame
+    return frame
+end
+
+local function finishReturn(context: any, results: any): any?
+    local frames = context.frames
+    local frame = frames[#frames]
+    closeCells(frame, 0)
+    frames[#frames] = nil
+    if #frames == 0 then
+        return results
+    end
+    local caller = frames[#frames]
+    local base = frame.returnA
+    local wanted = frame.returnCount
+    if wanted < 0 then
+        for index = 1, results.n do
+            caller.registers[base + index - 1] = results[index]
+        end
+        caller.top = base + results.n
+    else
+        for index = 1, wanted do
+            caller.registers[base + index - 1] = results[index]
+        end
+    end
+    return nil
+end
+
+local function callValue(context: any, callee: any, base: number, argc: number, nresults: number, frame: any)
+    local metadata = context.closures[callee]
+    if metadata ~= nil then
+        local args = { n = argc }
+        for index = 1, argc do
+            args[index] = frame.registers[base + index]
+        end
+        pushFrame(context, metadata, args, base, nresults)
+        return
+    end
+    if type(callee) ~= "function" then
+        fail(context, "attempt to call a " .. typeName(callee) .. " value")
+    end
+    local arguments = table.pack(table.unpack(frame.registers, base + 1, base + argc))
+    local ok, results = xpcall(function()
+        return table.pack(callee(table.unpack(arguments, 1, arguments.n)))
+    end, function(value)
+        return value
+    end)
+    if not ok then
+        if type(results) == "string" then
+            error(string.format("%s:%d: %s", frame.source, frame.line or 0, results), 0)
+        end
+        error(results, 0)
+    end
+    if nresults < 0 then
+        for index = 1, results.n do
+            frame.registers[base + index - 1] = results[index]
+        end
+        frame.top = base + results.n
+    else
+        for index = 1, nresults do
+            frame.registers[base + index - 1] = results[index]
+        end
+    end
+end
+
+function runFrames(context: any): any
+    local frames = context.frames
+    while #frames > 0 do
+        local frame = frames[#frames]
+        local proto = frame.proto
+        local registers = frame.registers
+        local code = proto.code
+        local constants = proto.constants
+        local pc = frame.pc
         frame.line = lineAt(proto, pc)
         local word = code[pc]
         local op = word % 256
         local a = math.floor(word / 256) % 256
         local b = math.floor(word / 65536) % 256
         local c = math.floor(word / 16777216) % 256
+        local nextPc = pc + 1
 
         if op == OP.LOADNIL then
             registers[a] = nil
-            pc += 1
         elseif op == OP.LOADB then
             registers[a] = b ~= 0
-            pc += 1 + c
+            nextPc = pc + 1 + c
         elseif op == OP.LOADN then
             registers[a] = decodeD(word)
-            pc += 1
         elseif op == OP.LOADK then
             registers[a] = constants[decodeD(word) + 1]
-            pc += 1
         elseif op == OP.MOVE then
             registers[a] = registers[b]
-            pc += 1
         elseif op == OP.GETGLOBAL then
             local name = constants[code[pc + 1] + 1]
             registers[a] = sandbox.getGlobal(context.adapter, context.mirror, context.environment, name)
-            pc += 2
+            nextPc = pc + 2
         elseif op == OP.SETGLOBAL then
             local name = constants[code[pc + 1] + 1]
             context.adapter.raw.set(context.environment, name, registers[a])
-            pc += 2
-        elseif op == OP.CLOSEUPVALS or op == OP.PREPVARARGS then
-            -- shortcut: CLOSEUPVALS has no cells and PREPVARARGS has no varargs until ticket 27.
-            pc += 1
+            nextPc = pc + 2
+        elseif op == OP.GETUPVAL then
+            local metadata = context.closures[frame.closure]
+            registers[a] = readCell(metadata.upvalues[b + 1])
+        elseif op == OP.SETUPVAL then
+            local metadata = context.closures[frame.closure]
+            writeCell(metadata.upvalues[b + 1], registers[a])
+        elseif op == OP.CLOSEUPVALS then
+            closeCells(frame, a)
+        elseif op == OP.GETVARARGS then
+            local varargs = frame.varargs
+            if b == 0 then
+                for index = 1, varargs.n do
+                    registers[a + index - 1] = varargs[index]
+                end
+                frame.top = a + varargs.n
+            else
+                local wanted = b - 1
+                for index = 1, wanted do
+                    registers[a + index - 1] = varargs[index]
+                end
+            end
         elseif op == OP.GETTABLE then
             registers[a] = getTable(context, registers[b], registers[c])
-            pc += 1
         elseif op == OP.SETTABLE then
             setTable(context, registers[b], registers[c], registers[a])
-            pc += 1
         elseif op == OP.GETTABLEKS then
             local name = constants[code[pc + 1] + 1]
             registers[a] = getTable(context, registers[b], name)
-            pc += 2
+            nextPc = pc + 2
         elseif op == OP.SETTABLEKS then
             local name = constants[code[pc + 1] + 1]
             setTable(context, registers[b], name, registers[a])
-            pc += 2
+            nextPc = pc + 2
         elseif op == OP.GETTABLEN then
             registers[a] = getTable(context, registers[b], c + 1)
-            pc += 1
         elseif op == OP.SETTABLEN then
             setTable(context, registers[b], c + 1, registers[a])
-            pc += 1
+        elseif op == OP.NEWTABLE then
+            registers[a] = {}
+            nextPc = pc + 2
+        elseif op == OP.SETLIST then
+            local table_ = registers[a]
+            local index = code[pc + 1]
+            local count = if c > 0 then c - 1 else frame.top - b
+            for offset = 0, count - 1 do
+                setTable(context, table_, index + offset, registers[b + offset])
+            end
+            nextPc = pc + 2
+        elseif op == OP.NEWCLOSURE then
+            local child = proto.children[decodeD(word) + 1]
+            local metadata = context.closures[frame.closure]
+            local upvalues = table.create(child.nups)
+            local capturePc = pc + 1
+            for index = 1, child.nups do
+                local capture = code[capturePc]
+                local kind = math.floor(capture / 256) % 256
+                local register = math.floor(capture / 65536) % 256
+                if kind == CAPTURE.VAL then
+                    upvalues[index] = { open = false, value = registers[register] }
+                elseif kind == CAPTURE.REF then
+                    upvalues[index] = getCell(frame, register)
+                else
+                    upvalues[index] = metadata.upvalues[register + 1]
+                end
+                capturePc += 1
+            end
+            registers[a] = makeClosure(context, child, upvalues)
+            nextPc = capturePc
+        elseif op == OP.NAMECALL then
+            local name = constants[code[pc + 1] + 1]
+            local object = registers[b]
+            local method = getTable(context, object, name)
+            if method == nil then
+                fail(context, string.format("attempt to call missing method '%s' of %s", name, typeName(object)))
+            end
+            registers[a] = method
+            registers[a + 1] = object
+            nextPc = pc + 2
+        elseif op == OP.CALL then
+            local argc = if b > 0 then b - 1 else frame.top - (a + 1)
+            local nresults = c - 1
+            frame.pc = nextPc
+            callValue(context, registers[a], a, argc, nresults, frame)
+            continue
+        elseif op == OP.RETURN then
+            local count = if b > 0 then b - 1 else frame.top - a
+            local results = { n = count }
+            for index = 1, count do
+                results[index] = registers[a + index - 1]
+            end
+            local done = finishReturn(context, results)
+            if done ~= nil then
+                return done
+            end
+            continue
         elseif ARITHMETIC[op] ~= nil then
             registers[a] = arithmetic(context, registers[b], registers[c], ARITHMETIC[op])
-            pc += 1
         elseif op == OP.NOT then
             registers[a] = not truthy(registers[b])
-            pc += 1
         elseif op == OP.MINUS then
             registers[a] = negate(context, registers[b])
-            pc += 1
         elseif op == OP.LENGTH then
             registers[a] = lengthOf(context, registers[b])
-            pc += 1
         elseif op == OP.CONCAT then
             local result = concatenate(context, registers[b], registers[b + 1])
             for index = b + 2, c do
                 result = concatenate(context, result, registers[index])
             end
             registers[a] = result
-            pc += 1
         elseif op == OP.JUMP or op == OP.JUMPBACK then
-            pc += 1 + decodeD(word)
+            nextPc = pc + 1 + decodeD(word)
         elseif op == OP.JUMPIF then
-            pc += 1
             if truthy(registers[a]) then
-                pc += decodeD(word)
+                nextPc = pc + 1 + decodeD(word)
             end
         elseif op == OP.JUMPIFNOT then
-            pc += 1
             if not truthy(registers[a]) then
-                pc += decodeD(word)
+                nextPc = pc + 1 + decodeD(word)
             end
         elseif op == OP.JUMPIFEQ or op == OP.JUMPIFNOTEQ then
             local aux = code[pc + 1]
@@ -332,7 +553,7 @@ local function run(context: any): any
             if op == OP.JUMPIFNOTEQ then
                 matches = not matches
             end
-            pc += matches and (1 + decodeD(word)) or 2
+            nextPc = matches and (pc + 1 + decodeD(word)) or (pc + 2)
         elseif op == OP.JUMPIFLT or op == OP.JUMPIFLE or op == OP.JUMPIFNOTLT or op == OP.JUMPIFNOTLE then
             local aux = code[pc + 1]
             local inclusive = op == OP.JUMPIFLE or op == OP.JUMPIFNOTLE
@@ -341,34 +562,7 @@ local function run(context: any): any
             if negated then
                 result = not result
             end
-            pc += result and (1 + decodeD(word)) or 2
-        elseif op == OP.CALL then
-            local callee = registers[a]
-            if type(callee) ~= "function" then
-                fail(context, "attempt to call a " .. typeName(callee) .. " value")
-            end
-            local arguments = if b > 0 then b - 1 else context.top - (a + 1)
-            local results = table.pack(callee(table.unpack(registers, a + 1, a + arguments)))
-            if c == 0 then
-                for index = 1, results.n do
-                    registers[a + index - 1] = results[index]
-                end
-                context.top = a + results.n
-            else
-                local wanted = c - 1
-                for index = 1, wanted do
-                    registers[a + index - 1] = results[index]
-                end
-                context.top = a + wanted
-            end
-            pc += 1
-        elseif op == OP.RETURN then
-            local count = if b > 0 then b - 1 else context.top - a
-            local results = { n = count }
-            for index = 1, count do
-                results[index] = registers[a + index - 1]
-            end
-            return results
+            nextPc = result and (pc + 1 + decodeD(word)) or (pc + 2)
         elseif op == OP.FORNPREP then
             if
                 type(registers[a]) ~= "number"
@@ -381,51 +575,99 @@ local function run(context: any): any
             local step = registers[a + 1]
             local index = registers[a + 2]
             local enter = if step > 0 then index <= limit else limit <= index
-            pc += enter and 1 or (1 + decodeD(word))
+            nextPc = enter and (pc + 1) or (pc + 1 + decodeD(word))
         elseif op == OP.FORNLOOP then
             local limit = registers[a]
             local step = registers[a + 1]
             local index = registers[a + 2] + step
             registers[a + 2] = index
             if if step > 0 then index <= limit else limit <= index then
-                pc += 1 + decodeD(word)
-            else
-                pc += 1
+                nextPc = pc + 1 + decodeD(word)
             end
+        elseif op == OP.CAPTURE or op == OP.PREPVARARGS then
+            -- PREPVARARGS carries no work and captures are consumed by NEWCLOSURE.
+            nextPc = pc + 1
         else
             error(string.format("%s:%d: unknown opcode %d", frame.source, frame.line or 0, op), 0)
         end
+
+        frame.pc = nextPc
     end
+    return { n = 0 }
+end
+
+function invokeClosure(context: any, metadata: any, args: any): ...any
+    local subcontext = {
+        adapter = context.adapter,
+        mirror = context.mirror,
+        environment = context.environment,
+        chunkName = context.chunkName,
+        closures = context.closures,
+        frames = {},
+    }
+    pushFrame(subcontext, metadata, args, 0, -1)
+    local ok, results = xpcall(function()
+        return runFrames(subcontext)
+    end, function(value)
+        return value
+    end)
+    if not ok then
+        for _, frame in ipairs(subcontext.frames) do
+            closeCells(frame, 0)
+        end
+        error(results, 0)
+    end
+    return table.unpack(results, 1, results.n)
 end
 
 function execute.run(vm: any, module: any, environment: any, chunkName: string, args: any): (any?, any?, string?)
     local proto = module.protos[module.main + 1]
-    local registers = table.create(proto.maxStack)
-    for index = 1, proto.numParams do
-        registers[index - 1] = args[index]
-    end
-    local frame = {
-        proto = proto,
-        pc = 1,
-        line = 0,
-        source = errors.shortSource(chunkName),
-        name = proto.debugName,
-        registers = registers,
-    }
     local context = {
         adapter = vm.adapter,
         mirror = vm.mirror,
         environment = environment,
-        frames = { frame },
-        top = 0,
+        chunkName = chunkName,
+        closures = vm.closures,
+        frames = {},
     }
+    local main = {
+        proto = proto,
+        closure = nil,
+        pc = 1,
+        line = 0,
+        source = errors.shortSource(chunkName),
+        registers = table.create(proto.maxStack),
+        varargs = { n = 0 },
+        cells = {},
+        top = 0,
+        caller = nil,
+        returnA = 0,
+        returnCount = -1,
+    }
+    local count = args.n or 0
+    if proto.isVararg then
+        main.varargs.n = count
+        for index = 1, count do
+            main.varargs[index] = args[index]
+        end
+    else
+        local params = math.min(count, proto.numParams)
+        for index = 0, params - 1 do
+            main.registers[index] = args[index + 1]
+        end
+    end
+    context.frames[1] = main
+
     local ok, result = xpcall(function()
-        return run(context)
+        return runFrames(context)
     end, function(value)
         return value
     end)
     if ok then
         return result
+    end
+    for _, frame in ipairs(context.frames) do
+        closeCells(frame, 0)
     end
     return nil, result, renderTraceback(context.frames)
 end
