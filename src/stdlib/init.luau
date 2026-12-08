@@ -114,7 +114,6 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         elseif kind == "boolean" then
             return if value then "true" else "false"
         end
-        -- shortcut: host pointer text for tables, functions and userdata is the accepted host-values deviation.
         return adapter.number.tostring(value)
     end
 
@@ -325,11 +324,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         if flag ~= nil and type(flag) ~= "boolean" then
             vm.raiseLibrary(errors.invalidArgumentType(1, "newproxy", "nil or boolean", vm.typeName(flag)))
         end
-        local proxy = adapter.identity.newproxy(flag == true)
-        if flag == true then
-            vm.mirror:record(proxy, adapter.meta.getmetatable(proxy))
-        end
-        return { n = 1, [1] = proxy }
+        return { n = 1, [1] = vm.mirror:newProxy(flag == true) }
     end
 
     local function typeCallback(vm: any, args: any): { any }
@@ -346,10 +341,10 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         local subject = checkString(vm, args, 1, "find")
         local pattern = checkString(vm, args, 2, "find")
         local init = optInteger(vm, args, 3, "find", 1)
-        if init < 1 then
-            init = math.max(#subject + init + 1, 1)
+        if init < 0 then
+            init += #subject + 1
         end
-        -- shortcut: plain text matching only until ticket 35 lands the pattern engine; the plain argument is ignored.
+        init = math.max(init, 1)
         if init > #subject + 1 then
             return { n = 1, [1] = nil }
         end
@@ -594,10 +589,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         if metatable ~= nil and raw.get(metatable, "__metatable") ~= nil then
             vm.raiseLibrary(errors.invalidArgument(1, "clone", "table has a protected metatable"))
         end
-        local clone = raw.clone(target)
-        if metatable ~= nil then
-            vm.mirror:setMetatable(clone, metatable)
-        end
+        local clone = vm.mirror:cloneTable(target)
         return { n = 1, [1] = clone }
     end
 

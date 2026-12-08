@@ -62,7 +62,7 @@ expectOutput(
 expectError(
     "local t = setmetatable({}, {})\ngetmetatable(t).__metatable = 'x'\nsetmetatable(t, {})\n",
     "case:3: cannot change a protected metatable",
-    "run a write"
+    "setmetatable refuses a protected metatable"
 )
 expectOutput(
     "local t = setmetatable({}, {})\ngetmetatable(t).__metatable = 'x'\nprint(pcall(setmetatable, t, {}))",
@@ -301,6 +301,28 @@ do
     local ok, value = script:run()
     assert(ok == true, tostring(value))
     assert(table.concat(lines) == "true\tvec\nfalse\tcase:2: attempt to index vec with 'x'\n", table.concat(lines))
+end
+
+do
+    local foreign = setmetatable({}, {
+        __index = function()
+            return 42
+        end,
+    })
+    local adapter, lines = newAdapter()
+    local state = Luae.createState(adapter)
+    local script = assert(
+        state:createScript(
+            "local c = table.clone(foreign)\nprint(c.x)\nprint(getmetatable(c) == getmetatable(foreign))",
+            {
+                chunkName = "=case",
+                capabilities = { foreign = foreign },
+            }
+        )
+    )
+    local ok, value = script:run()
+    assert(ok == true, tostring(value))
+    assert(table.concat(lines) == "42\ntrue\n", table.concat(lines))
 end
 
 print("metatables: ok")
