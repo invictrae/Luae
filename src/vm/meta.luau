@@ -14,6 +14,16 @@ local function protectedValue(mirror: any, metatable: any): any
     return metatable
 end
 
+local function typeMetatable(mirror: any, kind: string): any
+    if kind == "string" then
+        return mirror.stringMetatable
+    end
+    if kind == "vector" then
+        return mirror.vectorMetatable
+    end
+    return nil
+end
+
 function meta.create(adapter: any, stringMetatable: any, vectorMetatable: any): any
     return setmetatable({
         adapter = adapter,
@@ -32,28 +42,40 @@ function MetatableMirror:setMetatable(object: any, metatable: any)
     end
 end
 
--- Objects whose metatable the host already installed, such as a fresh newproxy, are recorded without a second install.
 function MetatableMirror:record(object: any, metatable: any)
     self.entries[object] = metatable
+end
+
+function MetatableMirror:newProxy(enabled: boolean): any
+    local proxy = self.adapter.identity.newproxy(enabled)
+    if enabled then
+        self.entries[proxy] = self.adapter.meta.getmetatable(proxy)
+    end
+    return proxy
+end
+
+function MetatableMirror:cloneTable(source: any): any
+    local clone = self.adapter.raw.clone(source)
+    local metatable = self.entries[source]
+    if metatable == nil then
+        metatable = self.adapter.meta.getmetatable(source)
+    end
+    if metatable ~= nil then
+        self.entries[clone] = metatable
+    end
+    return clone
 end
 
 function MetatableMirror:rawMetatable(object: any): any
     return self.entries[object]
 end
 
--- The dispatch metatable is the object's own for tables and userdata, the VM-owned one for strings and vectors.
 function MetatableMirror:metatableFor(value: any): any
     local kind = type(value)
-    if kind == "string" then
-        return self.stringMetatable
-    end
-    if kind == "vector" then
-        return self.vectorMetatable
-    end
     if kind == "table" or kind == "userdata" then
         return self.entries[value]
     end
-    return nil
+    return typeMetatable(self, kind)
 end
 
 function MetatableMirror:metamethod(value: any, name: string): any
@@ -66,28 +88,22 @@ end
 
 function MetatableMirror:getMetatable(value: any): any
     local kind = type(value)
-    if kind == "string" then
-        return protectedValue(self, self.stringMetatable)
+    if kind == "table" or kind == "userdata" then
+        local metatable = self.entries[value]
+        if metatable ~= nil then
+            return protectedValue(self, metatable)
+        end
+        return self.adapter.meta.getmetatable(value)
     end
-    if kind == "vector" then
-        return protectedValue(self, self.vectorMetatable)
-    end
-    local metatable = self.entries[value]
-    if metatable ~= nil then
-        return protectedValue(self, metatable)
-    end
-    return self.adapter.meta.getmetatable(value)
+    return protectedValue(self, typeMetatable(self, kind))
 end
 
 function MetatableMirror:typeName(value: any): string
     local kind = type(value)
-    if kind == "userdata" or kind == "table" then
+    if kind == "table" or kind == "userdata" then
         return kind
     end
-    local metatable = if kind == "string"
-        then self.stringMetatable
-        elseif kind == "vector" then self.vectorMetatable
-        else nil
+    local metatable = typeMetatable(self, kind)
     if metatable ~= nil then
         local name = self.adapter.raw.get(metatable, "__type")
         if type(name) == "string" then

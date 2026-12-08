@@ -20,9 +20,10 @@ end
 
 expectOutput(
     "print(string.find('abcabc', 'bc'))\nprint(string.find('abcabc', 'bc', 3))\n"
-        .. "print(string.find('abcabc', 'a', -3))\nprint(string.find('abc', 'z'))\n"
+        .. "print(string.find('abcabc', 'a', -3))\nprint(string.find('abc', 'a', 0))\n"
+        .. "print(string.find('abc', 'a', -10))\nprint(string.find('abc', 'z'))\n"
         .. "print(string.find('', ''))\nprint(pcall(string.find, 'x'))",
-    "2\t3\n5\t6\n4\t4\nnil\n1\t0\nfalse\tmissing argument #2 to 'find' (string expected)\n",
+    "2\t3\n5\t6\n4\t4\n1\t1\n1\t1\nnil\n1\t0\nfalse\tmissing argument #2 to 'find' (string expected)\n",
     "plain find"
 )
 
