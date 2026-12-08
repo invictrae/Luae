@@ -127,6 +127,8 @@ local function resumeRecord(context: any, record: any, args: any, wrap: boolean)
         values = raw[4]
     else
         values = packFrom(raw, 2)
+        -- Host code (a capability) can yield without going through operations.yield.
+        record.state = "suspended"
     end
     if not raw[1] then
         concluded = true
