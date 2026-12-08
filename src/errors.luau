@@ -142,6 +142,14 @@ function errors.readonlyTable(): string
     return "attempt to modify a readonly table"
 end
 
+function errors.tableModifiedDuringSort(): string
+    return "table modified during sorting"
+end
+
+function errors.invalidOrderFunction(): string
+    return "invalid order function for sorting"
+end
+
 function errors.stackOverflow(): string
     return "stack overflow"
 end
