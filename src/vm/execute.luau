@@ -238,6 +238,51 @@ local function prepareForNumbers(context: any, registers: { any }, base: number)
     registers[base + 1] = converted
 end
 
+local function markTableIteration(context: any, registers: { any }, base: number, target: any)
+    local keys = {}
+    local key = nil
+    while true do
+        local nextKey = context.adapter.raw.next(target, key)
+        if nextKey == nil then
+            break
+        end
+        keys[#keys + 1] = nextKey
+        key = nextKey
+    end
+    registers[base] = context.tableIterator
+    registers[base + 1] = { target = target, keys = keys, index = 0 }
+    registers[base + 2] = nil
+end
+
+-- shortcut: __iter and __call dispatch land with ticket 30's metamethods, so only functions and tables iterate.
+local function prepareGenericLoop(context: any, registers: { any }, base: number, mode: string)
+    if mode == "ipairs" and type(registers[base + 1]) == "table" and registers[base + 2] == 0 then
+        registers[base] = context.tableIterator
+        registers[base + 2] = 0
+        return
+    end
+    if mode == "next" and type(registers[base + 1]) == "table" and registers[base + 2] == nil then
+        markTableIteration(context, registers, base, registers[base + 1])
+        return
+    end
+    if mode == "general" and type(registers[base]) == "table" then
+        markTableIteration(context, registers, base, registers[base])
+        return
+    end
+    if type(registers[base]) ~= "function" then
+        raiseVm(context, errors.iterate(typeName(registers[base])))
+    end
+end
+
+local function setGenericVariables(registers: { any }, base: number, count: number, key: any, value: any)
+    registers[base + 2] = key
+    registers[base + 3] = key
+    registers[base + 4] = value
+    for index = base + 5, base + 2 + count do
+        registers[index] = nil
+    end
+end
+
 local function getCell(frame: any, reg: number): any
     local cell = frame.cells[reg]
     if cell == nil then
@@ -464,6 +509,7 @@ local function createContext(vm: any, environment: any, chunkName: string): any
         mirror = vm.mirror,
         closures = vm.closures,
         builtinNames = vm.builtinNames,
+        tableIterator = vm.tableIterator,
         environment = environment,
         chunkName = chunkName,
         frames = {},
@@ -472,8 +518,14 @@ local function createContext(vm: any, environment: any, chunkName: string): any
     context.raiseLibrary = function(body: string)
         raiseLibrary(context, body)
     end
+    context.raiseUnlocated = function(body: string)
+        error(errors.truncate(body), 0)
+    end
     context.raiseError = function(value: any, level: number)
         raiseErrorValue(context, value, level)
+    end
+    context.call = function(callee: any, args: any): any
+        return invokeHostValue(context, callee, args)
     end
     context.protectedCall = function(kind: string, callee: any, args: any, handler: any): any
         return protectedCall(context, kind, callee, args, handler)
@@ -578,7 +630,7 @@ function runFrames(context: any): any
         elseif op == OP.SETTABLEN then
             setTable(context, registers[b], c + 1, registers[a])
         elseif op == OP.NEWTABLE then
-            registers[a] = {}
+            registers[a] = context.adapter.raw.create(code[pc + 1])
             nextPc = pc + 2
         elseif op == OP.SETLIST then
             local table_ = registers[a]
@@ -695,6 +747,57 @@ function runFrames(context: any): any
             registers[a + 2] = index
             if if step > 0 then index <= limit else limit <= index then
                 nextPc = pc + 1 + decodeD(word)
+            end
+        elseif op == OP.FORGPREP then
+            prepareGenericLoop(context, registers, a, "general")
+            nextPc = pc + 1 + decodeD(word)
+        elseif op == OP.FORGPREP_NEXT then
+            prepareGenericLoop(context, registers, a, "next")
+            nextPc = pc + 1 + decodeD(word)
+        elseif op == OP.FORGPREP_INEXT then
+            prepareGenericLoop(context, registers, a, "ipairs")
+            nextPc = pc + 1 + decodeD(word)
+        elseif op == OP.FORGLOOP then
+            local aux = code[pc + 1]
+            local count = aux % 256
+            local iterator = registers[a]
+            if iterator == context.tableIterator then
+                local exit, key, value
+                if aux >= 2147483648 then
+                    local index = registers[a + 2] + 1
+                    value = context.adapter.raw.get(registers[a + 1], index)
+                    key = index
+                    exit = value == nil
+                else
+                    local state = registers[a + 1]
+                    local index = state.index
+                    repeat
+                        index += 1
+                        if index > #state.keys then
+                            exit = true
+                            break
+                        end
+                        key = state.keys[index]
+                        value = context.adapter.raw.get(state.target, key)
+                    until value ~= nil
+                    state.index = index
+                end
+                if exit then
+                    nextPc = pc + 2
+                else
+                    setGenericVariables(registers, a, count, key, value)
+                    nextPc = pc + 1 + decodeD(word)
+                end
+            else
+                local results = context.call(iterator, { n = 2, [1] = registers[a + 1], [2] = registers[a + 2] })
+                for index = 1, count do
+                    registers[a + 2 + index] = results[index]
+                end
+                if results[1] == nil then
+                    nextPc = pc + 2
+                else
+                    nextPc = pc + 1 + decodeD(word)
+                end
             end
         elseif op == OP.CAPTURE or op == OP.PREPVARARGS then
             -- PREPVARARGS carries no work and captures are consumed by NEWCLOSURE.

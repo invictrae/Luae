@@ -2,6 +2,10 @@ local errors = require("./errors")
 
 local stdlib = {}
 
+local MAX_TABLE_SIZE = 67108864
+local MAX_UNPACK_RESULTS = 8000
+local INT_MAX = 2147483647
+
 local function toInteger(value: any): number?
     local number = tonumber(value)
     if number == nil then
@@ -13,7 +17,82 @@ local function toInteger(value: any): number?
     return math.ceil(number)
 end
 
-function stdlib.create(adapter: any): { [string]: any }
+function stdlib.create(adapter: any): ({ [string]: any }, { [any]: any })
+    local raw = adapter.raw
+
+    local function checkAny(vm: any, args: any, index: number)
+        if args.n < index then
+            vm.raiseLibrary(errors.missingArgument(index))
+        end
+    end
+
+    local function checkTable(vm: any, args: any, index: number, name: string): any
+        if args.n < index then
+            vm.raiseLibrary(errors.missingArgumentExpected(index, name, "table"))
+        end
+        local value = args[index]
+        if type(value) ~= "table" then
+            vm.raiseLibrary(errors.invalidArgumentType(index, name, "table", type(value)))
+        end
+        return value
+    end
+
+    local function checkFunction(vm: any, args: any, index: number, name: string): any
+        if args.n < index then
+            vm.raiseLibrary(errors.missingArgumentExpected(index, name, "function"))
+        end
+        local value = args[index]
+        if type(value) ~= "function" then
+            vm.raiseLibrary(errors.invalidArgumentType(index, name, "function", type(value)))
+        end
+        return value
+    end
+
+    local function checkInteger(vm: any, args: any, index: number, name: string): number
+        if args.n < index then
+            vm.raiseLibrary(errors.missingArgumentExpected(index, name, "number"))
+        end
+        local value = toInteger(args[index])
+        if value == nil then
+            vm.raiseLibrary(errors.invalidArgumentType(index, name, "number", type(args[index])))
+        end
+        return value
+    end
+
+    local function optInteger(vm: any, args: any, index: number, name: string, default: number): number
+        if args.n < index or args[index] == nil then
+            return default
+        end
+        return checkInteger(vm, args, index, name)
+    end
+
+    local function checkString(vm: any, args: any, index: number, name: string): string
+        if args.n < index then
+            vm.raiseLibrary(errors.missingArgumentExpected(index, name, "string"))
+        end
+        local value = args[index]
+        if type(value) == "string" then
+            return value
+        end
+        if type(value) == "number" then
+            return adapter.number.tostring(value)
+        end
+        vm.raiseLibrary(errors.invalidArgumentType(index, name, "string", type(value)))
+    end
+
+    local function rawSet(vm: any, target: any, key: any, value: any)
+        if raw.isfrozen(target) then
+            vm.raiseUnlocated(errors.readonlyTable())
+        end
+        if key == nil then
+            vm.raiseUnlocated(errors.tableIndexNil())
+        end
+        if type(key) == "number" and key ~= key then
+            vm.raiseUnlocated(errors.tableIndexNaN())
+        end
+        raw.set(target, key, value)
+    end
+
     local function printCallback(_vm: any, args: any): { any }
         local parts = table.create(args.n)
         for index = 1, args.n do
@@ -104,14 +183,427 @@ function stdlib.create(adapter: any): { [string]: any }
         return vm.protectedCall("xpcall", args[1], targetArgs, args[2])
     end
 
-    return {
+    local function nextCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "next")
+        local ok, key, value = pcall(raw.next, target, args[2])
+        if not ok then
+            vm.raiseUnlocated(errors.invalidKeyToNext())
+        end
+        if key == nil then
+            return { n = 1 }
+        end
+        return { n = 2, [1] = key, [2] = value }
+    end
+
+    local function inextCallback(vm: any, args: any): { any }
+        local index
+        if args.n < 2 then
+            vm.raiseLibrary(errors.missingArgumentExpectedUnnamed(2, "number"))
+        else
+            index = toInteger(args[2])
+            if index == nil then
+                vm.raiseLibrary(errors.invalidArgumentTypeUnnamed(2, "number", type(args[2])))
+            end
+        end
+        if args.n < 1 then
+            vm.raiseLibrary(errors.missingArgumentExpectedUnnamed(1, "table"))
+        end
+        local target = args[1]
+        if type(target) ~= "table" then
+            vm.raiseLibrary(errors.invalidArgumentTypeUnnamed(1, "table", type(target)))
+        end
+        index += 1
+        local value = raw.get(target, index)
+        if value == nil then
+            return { n = 0 }
+        end
+        return { n = 2, [1] = index, [2] = value }
+    end
+
+    local function pairsCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "pairs")
+        return { n = 3, [1] = nextCallback, [2] = target, [3] = nil }
+    end
+
+    local function ipairsCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "ipairs")
+        return { n = 3, [1] = inextCallback, [2] = target, [3] = 0 }
+    end
+
+    local function rawgetCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "rawget")
+        checkAny(vm, args, 2)
+        return { n = 1, [1] = raw.get(target, args[2]) }
+    end
+
+    local function rawsetCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "rawset")
+        checkAny(vm, args, 2)
+        checkAny(vm, args, 3)
+        rawSet(vm, target, args[2], args[3])
+        return { n = 1, [1] = target }
+    end
+
+    local function rawlenCallback(vm: any, args: any): { any }
+        local value = args[1]
+        local kind = type(value)
+        if kind == "table" then
+            return { n = 1, [1] = raw.len(value) }
+        end
+        if kind == "string" then
+            return { n = 1, [1] = #value }
+        end
+        vm.raiseLibrary(errors.invalidArgument(1, "rawlen", "table or string expected"))
+    end
+
+    local function rawequalCallback(vm: any, args: any): { any }
+        checkAny(vm, args, 1)
+        checkAny(vm, args, 2)
+        return { n = 1, [1] = rawequal(args[1], args[2]) }
+    end
+
+    local function tostringCallback(_vm: any, args: any): { any }
+        local value = args[1]
+        if value == nil then
+            return { n = 1, [1] = "nil" }
+        end
+        local kind = type(value)
+        if kind == "string" then
+            return { n = 1, [1] = value }
+        end
+        if kind == "boolean" then
+            return { n = 1, [1] = if value then "true" else "false" }
+        end
+        -- Host pointer text for tables, functions and userdata is the accepted host-values deviation.
+        return { n = 1, [1] = adapter.number.tostring(value) }
+    end
+
+    local function concatCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "concat")
+        local separator = ""
+        if args[2] ~= nil then
+            separator = checkString(vm, args, 2, "concat")
+        end
+        local first = optInteger(vm, args, 3, "concat", 1)
+        local last = optInteger(vm, args, 4, "concat", raw.len(target))
+        local parts = {}
+        local position = 0
+        for index = first, last do
+            local value = raw.get(target, index)
+            local text
+            if type(value) == "string" then
+                text = value
+            elseif type(value) == "number" then
+                text = adapter.number.tostring(value)
+            else
+                vm.raiseLibrary(errors.concatValue(type(value), index))
+            end
+            if index > first then
+                position += 1
+                parts[position] = separator
+            end
+            position += 1
+            parts[position] = text
+        end
+        return { n = 1, [1] = table.concat(parts) }
+    end
+
+    local function insertCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "insert")
+        local count = raw.len(target)
+        local position
+        if args.n == 2 then
+            position = count + 1
+        elseif args.n == 3 then
+            position = checkInteger(vm, args, 2, "insert")
+            if 1 <= position and position <= count then
+                for index = count, position, -1 do
+                    rawSet(vm, target, index + 1, raw.get(target, index))
+                end
+            end
+        else
+            vm.raiseLibrary(errors.wrongArgumentCount("insert"))
+        end
+        rawSet(vm, target, position, args[args.n])
+        return { n = 0 }
+    end
+
+    local function removeCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "remove")
+        local count = raw.len(target)
+        local position = optInteger(vm, args, 2, "remove", count)
+        if not (1 <= position and position <= count) then
+            return { n = 0 }
+        end
+        local value = raw.get(target, position)
+        for index = position, count - 1 do
+            rawSet(vm, target, index, raw.get(target, index + 1))
+        end
+        rawSet(vm, target, count, nil)
+        return { n = 1, [1] = value }
+    end
+
+    local function moveCallback(vm: any, args: any): { any }
+        local source = checkTable(vm, args, 1, "move")
+        local first = checkInteger(vm, args, 2, "move")
+        local last = checkInteger(vm, args, 3, "move")
+        local targetStart = checkInteger(vm, args, 4, "move")
+        local destination
+        if args[5] ~= nil then
+            destination = checkTable(vm, args, 5, "move")
+        else
+            destination = source
+        end
+        if last >= first then
+            if first <= 0 and last >= INT_MAX + first then
+                vm.raiseLibrary(errors.invalidArgument(3, "move", "too many elements to move"))
+            end
+            local count = last - first + 1
+            if targetStart > INT_MAX - count + 1 then
+                vm.raiseLibrary(errors.invalidArgument(4, "move", "destination wrap around"))
+            end
+            if raw.isfrozen(destination) then
+                vm.raiseUnlocated(errors.readonlyTable())
+            end
+            local targetLast = targetStart + count - 1
+            -- The destination array grows only when the target start is inside its array part; rawlen is our visible lower bound.
+            if targetStart > 0 and targetStart - 1 <= raw.len(destination) and targetLast > MAX_TABLE_SIZE then
+                vm.raiseUnlocated(errors.tableOverflow())
+            end
+
+            local keys = {}
+            local values = {}
+            local moved = 0
+            local key = nil
+            while true do
+                key = raw.next(source, key)
+                if key == nil then
+                    break
+                end
+                if type(key) == "number" and key >= first and key <= last and key % 1 == 0 then
+                    moved += 1
+                    keys[moved] = key
+                    values[moved] = raw.get(source, key)
+                end
+            end
+
+            local cleared = {}
+            local clearCount = 0
+            key = nil
+            while true do
+                key = raw.next(destination, key)
+                if key == nil then
+                    break
+                end
+                if type(key) == "number" and key >= targetStart and key <= targetLast and key % 1 == 0 then
+                    clearCount += 1
+                    cleared[clearCount] = key
+                end
+            end
+            for index = 1, clearCount do
+                raw.set(destination, cleared[index], nil)
+            end
+            for index = 1, moved do
+                raw.set(destination, targetStart + keys[index] - first, values[index])
+            end
+        end
+        return { n = 1, [1] = destination }
+    end
+
+    local function findCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "find")
+        checkAny(vm, args, 2)
+        local start = optInteger(vm, args, 3, "find", 1)
+        if start < 1 then
+            vm.raiseLibrary(errors.invalidArgument(3, "find", "index out of range"))
+        end
+        local value = args[2]
+        local index = start
+        while true do
+            local candidate = raw.get(target, index)
+            if candidate == nil then
+                break
+            end
+            if candidate == value then
+                return { n = 1, [1] = index }
+            end
+            index += 1
+        end
+        return { n = 1 }
+    end
+
+    local function packCallback(_vm: any, args: any): { any }
+        local result = raw.create(args.n)
+        for index = 1, args.n do
+            result[index] = args[index]
+        end
+        result.n = args.n
+        return { n = 1, [1] = result }
+    end
+
+    local function unpackCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "unpack")
+        local first = optInteger(vm, args, 2, "unpack", 1)
+        local last = optInteger(vm, args, 3, "unpack", raw.len(target))
+        if first > last then
+            return { n = 0 }
+        end
+        local count = last - first + 1
+        if count >= INT_MAX or args.n + count > MAX_UNPACK_RESULTS then
+            vm.raiseUnlocated(errors.tooManyUnpackResults())
+        end
+        local results = { n = count }
+        for index = 1, count do
+            results[index] = raw.get(target, first + index - 1)
+        end
+        return results
+    end
+
+    local function createCallback(vm: any, args: any): { any }
+        local size = checkInteger(vm, args, 1, "create")
+        if size < 0 then
+            vm.raiseLibrary(errors.invalidArgument(1, "create", "size out of range"))
+        end
+        if size > MAX_TABLE_SIZE then
+            vm.raiseUnlocated(errors.tableOverflow())
+        end
+        if args[2] == nil then
+            return { n = 1, [1] = raw.create(size) }
+        end
+        return { n = 1, [1] = raw.create(size, args[2]) }
+    end
+
+    local function clearCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "clear")
+        if raw.isfrozen(target) then
+            vm.raiseUnlocated(errors.readonlyTable())
+        end
+        raw.clear(target)
+        return { n = 0 }
+    end
+
+    local function freezeCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "freeze")
+        if raw.isfrozen(target) then
+            vm.raiseLibrary(errors.invalidArgument(1, "freeze", "table is already frozen"))
+        end
+        local metatable = vm.mirror:rawMetatable(target)
+        if metatable ~= nil and raw.get(metatable, "__metatable") ~= nil then
+            vm.raiseLibrary(errors.invalidArgument(1, "freeze", "table has a protected metatable"))
+        end
+        raw.freeze(target)
+        return { n = 1, [1] = target }
+    end
+
+    local function isFrozenCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "isfrozen")
+        return { n = 1, [1] = raw.isfrozen(target) }
+    end
+
+    local function cloneCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "clone")
+        local metatable = vm.mirror:rawMetatable(target)
+        if metatable ~= nil and raw.get(metatable, "__metatable") ~= nil then
+            vm.raiseLibrary(errors.invalidArgument(1, "clone", "table has a protected metatable"))
+        end
+        local clone = raw.clone(target)
+        if metatable ~= nil then
+            vm.mirror:setMetatable(clone, metatable)
+        end
+        return { n = 1, [1] = clone }
+    end
+
+    local function getnCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "getn")
+        return { n = 1, [1] = raw.len(target) }
+    end
+
+    local function maxnCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "maxn")
+        local maximum = 0
+        local key = nil
+        while true do
+            key = raw.next(target, key)
+            if key == nil then
+                break
+            end
+            if type(key) == "number" and key > maximum then
+                maximum = key
+            end
+        end
+        return { n = 1, [1] = maximum }
+    end
+
+    local function foreachCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "foreach")
+        local callback = checkFunction(vm, args, 2, "foreach")
+        local key = nil
+        while true do
+            local value
+            key, value = raw.next(target, key)
+            if key == nil then
+                break
+            end
+            local results = vm.call(callback, { n = 2, [1] = key, [2] = value })
+            if results[1] ~= nil then
+                return { n = 1, [1] = results[1] }
+            end
+        end
+        return { n = 0 }
+    end
+
+    local function foreachiCallback(vm: any, args: any): { any }
+        local target = checkTable(vm, args, 1, "foreachi")
+        local callback = checkFunction(vm, args, 2, "foreachi")
+        local count = raw.len(target)
+        for index = 1, count do
+            local results = vm.call(callback, { n = 2, [1] = index, [2] = raw.get(target, index) })
+            if results[1] ~= nil then
+                return { n = 1, [1] = results[1] }
+            end
+        end
+        return { n = 0 }
+    end
+
+    local tableLibrary = {
+        concat = concatCallback,
+        foreach = foreachCallback,
+        foreachi = foreachiCallback,
+        getn = getnCallback,
+        maxn = maxnCallback,
+        insert = insertCallback,
+        remove = removeCallback,
+        move = moveCallback,
+        find = findCallback,
+        pack = packCallback,
+        unpack = unpackCallback,
+        create = createCallback,
+        clear = clearCallback,
+        freeze = freezeCallback,
+        isfrozen = isFrozenCallback,
+        clone = cloneCallback,
+    }
+
+    local root = {
         print = printCallback,
         select = selectCallback,
         error = errorCallback,
         assert = assertCallback,
         pcall = pcallCallback,
         xpcall = xpcallCallback,
+        next = nextCallback,
+        pairs = pairsCallback,
+        ipairs = ipairsCallback,
+        rawget = rawgetCallback,
+        rawset = rawsetCallback,
+        rawlen = rawlenCallback,
+        rawequal = rawequalCallback,
+        tostring = tostringCallback,
+        table = tableLibrary,
+        unpack = tableLibrary.unpack,
     }
+
+    return root, { [inextCallback] = "" }
 end
 
 return stdlib

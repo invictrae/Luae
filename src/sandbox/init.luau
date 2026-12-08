@@ -2,11 +2,16 @@ local stdlib = require("./stdlib")
 
 local sandbox = {}
 
-function sandbox.createRoot(adapter: any): { [string]: any }
-    local root = stdlib.create(adapter)
+function sandbox.createRoot(adapter: any): ({ [string]: any }, { [any]: any })
+    local root, auxiliary = stdlib.create(adapter)
     root._VERSION = "Luau"
     root._G = root
-    return root
+    for _, value in root do
+        if type(value) == "table" and value ~= root then
+            adapter.raw.freeze(value)
+        end
+    end
+    return root, auxiliary
 end
 
 function sandbox.createProxyMetatable(root: any): any
