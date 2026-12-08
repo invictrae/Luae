@@ -233,47 +233,8 @@ local function build(upstream: string)
     print(string.format("oracle-build: wrote %s", lib.pinPath(upstream)))
 end
 
-local function run(upstream: string, case: string?)
-    local head = verifyHead(upstream)
-    verifyClean(upstream)
-
-    local pin = lib.readPin(lib.pinPath(upstream))
-    if pin == nil then
-        lib.fail(string.format("%s is missing; run `just oracle-build`", lib.pinPath(upstream)))
-    end
-    if pin.commit ~= head then
-        lib.fail(
-            string.format(
-                "%s records commit %s but the checkout is at %s; run `just oracle-build`",
-                lib.pinPath(upstream),
-                pin.commit or "(none)",
-                head
-            )
-        )
-    end
-
-    local binary = lib.binaryPath(upstream)
-    if not fs.isFile(binary) then
-        lib.fail(string.format("%s is missing; run `just oracle-build`", binary))
-    end
-
-    local params = { "--no-colors" }
-    local label = "full corpus"
-    if case ~= nil and case ~= "" then
-        table.insert(params, 1, "-tc=" .. case)
-        label = "case " .. case
-    end
-    print(string.format("oracle: %s via %s", label, binary))
-
-    local result = lib.exec(binary, params, { stdio = "inherit" })
-    if result == nil then
-        lib.fail(binary .. " could not be started")
-    end
-    process.exit(result.code)
-end
-
 local function usage()
-    print("usage: lune run tests/oracle/main.luau <fetch|build|run> [--force] [--upstream <path>] [case]")
+    print("usage: lune run tests/oracle/main.luau <fetch|build> [--force] [--upstream <path>]")
     process.exit(1)
 end
 
@@ -303,8 +264,6 @@ if command == "fetch" then
     fetch(options.upstream, options.force)
 elseif command == "build" then
     build(options.upstream)
-elseif command == "run" then
-    run(options.upstream, positional[2])
 else
     usage()
 end
