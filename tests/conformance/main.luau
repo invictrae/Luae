@@ -12,6 +12,7 @@ local options = {
     case = nil,
     upstream = process.env.LUAE_UPSTREAM or lib.defaultUpstream,
     verbose = false,
+    failuresOnly = false,
 }
 local positional = {}
 local index = 1
@@ -19,6 +20,8 @@ while index <= #process.args do
     local argument = process.args[index]
     if argument == "--verbose" then
         options.verbose = true
+    elseif argument == "--failures-only" then
+        options.failuresOnly = true
     elseif argument == "--upstream" then
         index += 1
         options.upstream = process.args[index] or lib.fail("--upstream needs a path")
@@ -38,7 +41,7 @@ end
 local mode = positional[1] or "conformance"
 if mode ~= "oracle" and mode ~= "conformance" and mode ~= "o2" then
     print(
-        "usage: lune run tests/conformance/main.luau <oracle|conformance|o2> [--case <file>] [--verbose] [--upstream <path>]"
+        "usage: lune run tests/conformance/main.luau <oracle|conformance|o2> [--case <file>] [--failures-only] [--verbose] [--upstream <path>]"
     )
     process.exit(1)
 end
@@ -63,6 +66,9 @@ end
 
 local function record(status: string, file: string, level: string, lane: string, line: string, message: string)
     counts[status] = (counts[status] or 0) + 1
+    if options.failuresOnly and status == "PASS" then
+        return
+    end
     print(table.concat({ status, file, level, lane, line or "-", oneLine(message or "-") }, "\t"))
 end
 

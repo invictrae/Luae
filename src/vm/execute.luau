@@ -620,7 +620,7 @@ local function invokeHostValue(context: any, callee: any, args: any): any
     return results
 end
 
--- shortcut: a protected call nests one host runFrames; yielding across it needs ticket 32's protected frames.
+-- shortcut: a protected call nests one host runFrames; yielding across it needs protected frames.
 local function protectedCall(context: any, kind: string, callee: any, args: any, handler: any): any
     local depth = #context.frames
     local ok, value = xpcall(function()

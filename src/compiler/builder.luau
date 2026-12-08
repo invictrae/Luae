@@ -302,7 +302,7 @@ function Builder:patchJump(label: number, target: number)
     checkInteger(target, "jump target", 0, #self.current.code)
     local d = target - label - 1
     if d < -32768 or d > 32767 then
-        -- shortcut: oversize functions fail instead of using upstream long-jump trampolines, add them with ticket 45.
+        -- shortcut: oversize functions fail instead of using upstream long-jump trampolines, add them later.
         fail("jump offset out of range")
     end
     local word = self.current.code[label + 1]
