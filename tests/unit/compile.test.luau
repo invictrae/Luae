@@ -70,9 +70,11 @@ assert(
     tostring(incompleteMessage)
 )
 
-local trailing, trailingMessage = Luae.compile('print("hello")\nprint("world")')
-assert(trailing == nil, "a second statement compiled")
-assert(trailingMessage == "script:2: Expected end of file", tostring(trailingMessage))
+local twoStatements = assert(Luae.compile('print("one")\nprint("two")'))
+assert(runModuleChunk(twoStatements):gsub("%s+$", "") == "one\ntwo", "two statements did not run under the host loader")
+
+local controlFlow = assert(Luae.compile("local n = 0\nfor i = 1, 3 do n += i end\nprint(n)"))
+assert(runModuleChunk(controlFlow):gsub("%s+$", "") == "6", "control flow did not run under the host loader")
 
 local function builderRejects(action: () -> ())
     local ok, message = pcall(action)
