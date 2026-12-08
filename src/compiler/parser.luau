@@ -418,6 +418,9 @@ end
 local function parseForStatement(): ast.Stat
     local line = advance().line
     local name = expectName()
+    if checkSymbol(":") then
+        fail(peek(), "Type annotations are not supported yet")
+    end
     if not checkSymbol("=") then
         fail(peek(), "Generic for loops are not supported yet")
     end
