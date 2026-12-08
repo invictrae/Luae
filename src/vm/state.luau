@@ -5,6 +5,7 @@ local loader = require("./loader")
 local meta = require("./meta")
 local sandbox = require("../sandbox")
 local scriptModule = require("./script")
+local thread = require("./thread")
 
 local state = {}
 
@@ -63,15 +64,24 @@ function state.createState(adapterRecord: any, options: any): any
     local adapter = adapterModule.validate(adapterRecord)
     local settings = validateStateOptions(options)
 
-    local root, auxiliary = sandbox.createRoot(adapter)
-    local builtinNames = setmetatable({}, { __mode = "k" })
-    collectBuiltinNames(root, builtinNames, { [root] = true })
+    local vm = {
+        adapter = adapter,
+        builtinNames = setmetatable({}, { __mode = "k" }),
+        tableIterator = {},
+        -- Closure metadata is reachable from each trampoline's upvalue, so weak values are safe.
+        closures = setmetatable({}, { __mode = "kv" }),
+        threads = setmetatable({}, { __mode = "kv" }),
+        current = nil,
+    }
+    vm.coroutine = thread.install()
+    local root, auxiliary = sandbox.createRoot(vm)
+    collectBuiltinNames(root, vm.builtinNames, { [root] = true })
     for _, entry in auxiliary do
-        builtinNames[entry.value] = entry.name
+        vm.builtinNames[entry.value] = entry.name
     end
     local stringMetatable = { __index = root.string }
     local vectorMetatable = {}
-    local mirror = meta.create(adapter, stringMetatable, vectorMetatable)
+    vm.mirror = meta.create(adapter, stringMetatable, vectorMetatable)
 
     if settings.preFreeze ~= nil then
         settings.preFreeze({
@@ -87,20 +97,11 @@ function state.createState(adapterRecord: any, options: any): any
     local proxyMetatable = sandbox.createProxyMetatable(root)
     adapter.raw.freeze(proxyMetatable)
 
-    local context = {
-        adapter = adapter,
-        mirror = mirror,
-        builtinNames = builtinNames,
-        tableIterator = {},
-        -- Closure metadata is reachable from each trampoline's upvalue, so weak values are safe.
-        closures = setmetatable({}, { __mode = "kv" }),
-    }
-
     local function prepareEnvironment(scriptOptions: any): any
         if scriptOptions.environment ~= nil then
             return scriptOptions.environment
         end
-        return sandbox.createEnvironment(adapter, mirror, proxyMetatable, scriptOptions.capabilities)
+        return sandbox.createEnvironment(adapter, vm.mirror, proxyMetatable, scriptOptions.capabilities)
     end
 
     local function createScript(_self: any, source: any, scriptOptions: any): (any?, string?)
@@ -115,7 +116,7 @@ function state.createState(adapterRecord: any, options: any): any
         if module == nil then
             return nil, loadMessage
         end
-        return scriptModule.new(context, module, environment, chunkName)
+        return scriptModule.new(vm, module, environment, chunkName)
     end
 
     local function loadScript(_self: any, blob: any, scriptOptions: any): (any?, string?)
@@ -126,7 +127,7 @@ function state.createState(adapterRecord: any, options: any): any
         if module == nil then
             return nil, message
         end
-        return scriptModule.new(context, module, environment, chunkName)
+        return scriptModule.new(vm, module, environment, chunkName)
     end
 
     return {

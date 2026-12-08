@@ -85,18 +85,35 @@ local function raiseVm(context: any, body: string): never
     error(text, 0)
 end
 
-local function raiseLibrary(context: any, body: string): never
+local function callerFrame(context: any): any
     local frames = context.frames
     local index = #frames
     if index > 0 and frames[index].kind == "c" then
         index -= 1
     end
-    local frame = frames[index]
+    return frames[index]
+end
+
+local function raiseLibrary(context: any, body: string): never
+    local frame = callerFrame(context)
     local text = errors.truncate(body)
     if frame ~= nil and frame.kind == "lua" and (frame.line or 0) > 0 then
         text = errors.located(frame.source, frame.line, text)
     end
     error(text, 0)
+end
+
+-- wrap rethrows at the immediate caller and prefixes only string errors with its location.
+local function raiseWrapped(context: any, value: any): never
+    if type(value) == "string" or type(value) == "number" then
+        local text = tostring(value)
+        local frame = callerFrame(context)
+        if frame ~= nil and frame.kind == "lua" and (frame.line or 0) > 0 then
+            text = errors.located(frame.source, frame.line, text)
+        end
+        value = text
+    end
+    error(value, 0)
 end
 
 local function raiseErrorValue(context: any, value: any, level: number): never
@@ -501,8 +518,11 @@ local function makeClosure(context: any, proto: any, upvalues: { any }): any
         proto = proto,
         upvalues = upvalues,
     }
+    -- A closure runs on the calling thread, so the trampoline resolves the active thread context.
+    local vm = context.vm
     local trampoline = function(...: any): ...any
-        return invokeClosure(context, metadata, table.pack(...))
+        local record = vm.current
+        return invokeClosure(if record ~= nil then record.context else context, metadata, table.pack(...))
     end
     metadata.closure = trampoline
     context.closures[trampoline] = metadata
@@ -620,7 +640,6 @@ local function invokeHostValue(context: any, callee: any, args: any): any
     return results
 end
 
--- shortcut: a protected call nests one host runFrames; yielding across it needs protected frames.
 local function protectedCall(context: any, kind: string, callee: any, args: any, handler: any): any
     local depth = #context.frames
     local savedCalls = context.calls
@@ -643,11 +662,13 @@ local function protectedCall(context: any, kind: string, callee: any, args: any,
         local handlerArgs = { n = 1 }
         handlerArgs[1] = value
         context.handlerDepth += 1
+        context.calls += 1
         local handlerOk, handlerValue = xpcall(function()
             return invokeHostValue(context, handler, handlerArgs)
         end, function(errorValue: any): any
             return errorValue
         end)
+        context.calls -= 1
         context.handlerDepth -= 1
         results = { n = 2 }
         results[1] = false
@@ -665,6 +686,7 @@ end
 
 local function createContext(vm: any, environment: any, chunkName: string): any
     local context = {
+        vm = vm,
         adapter = vm.adapter,
         mirror = vm.mirror,
         closures = vm.closures,
@@ -684,10 +706,20 @@ local function createContext(vm: any, environment: any, chunkName: string): any
     context.raiseUnlocated = function(body: string)
         error(errors.truncate(body), 0)
     end
+    context.raiseWrapped = function(value: any)
+        raiseWrapped(context, value)
+    end
     context.raiseError = function(value: any, level: number)
         raiseErrorValue(context, value, level)
     end
+    -- A call into user code from a library or metamethod boundary cannot yield.
     context.call = function(callee: any, args: any): any
+        context.calls += 1
+        local results = invokeHostValue(context, callee, args)
+        context.calls -= 1
+        return results
+    end
+    context.invoke = function(callee: any, args: any): any
         return invokeHostValue(context, callee, args)
     end
     context.protectedCall = function(kind: string, callee: any, args: any, handler: any): any
@@ -701,12 +733,6 @@ local function createContext(vm: any, environment: any, chunkName: string): any
     end
     context.lessThan = function(left: any, right: any): boolean
         return lessThan(context, left, right, false)
-    end
-    context.enterNonYieldable = function()
-        context.calls += 1
-    end
-    context.leaveNonYieldable = function()
-        context.calls -= 1
     end
     return context
 end
@@ -973,7 +999,7 @@ function runFrames(context: any): any
                     nextPc = pc + 1 + decodeD(word)
                 end
             else
-                local results = context.call(iterator, { n = 2, [1] = registers[a + 1], [2] = registers[a + 2] })
+                local results = context.invoke(iterator, { n = 2, [1] = registers[a + 1], [2] = registers[a + 2] })
                 for index = 1, count do
                     registers[a + 2 + index] = results[index]
                 end
@@ -1011,22 +1037,10 @@ function invokeClosure(context: any, metadata: any, args: any): ...any
     return table.unpack(results, 1, results.n)
 end
 
-function execute.run(vm: any, module: any, environment: any, chunkName: string, args: any): (any?, any?, string?)
-    local proto = module.protos[module.main + 1]
-    local context = createContext(vm, environment, chunkName)
-    pushFrame(context, { proto = proto }, args, 0, -1, true)
-
-    local ok, result = xpcall(function()
-        return runFrames(context)
-    end, function(value)
-        return value
-    end)
-    if ok then
-        return result
-    end
-    local traceback = errors.hostTraceback(context.frames)
-    unwind(context, 0)
-    return nil, result, traceback
-end
+execute.createContext = createContext
+execute.pushFrame = pushFrame
+execute.runFrames = runFrames
+execute.invokeValue = invokeHostValue
+execute.unwind = unwind
 
 return execute

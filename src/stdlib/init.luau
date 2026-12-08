@@ -17,7 +17,8 @@ local function toInteger(value: any): number?
     return math.ceil(number)
 end
 
-function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, value: any } })
+function stdlib.create(state: any): ({ [string]: any }, { { name: string, value: any } })
+    local adapter = state.adapter
     local raw = adapter.raw
 
     local function checkAny(vm: any, args: any, index: number)
@@ -46,6 +47,21 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
             vm.raiseLibrary(errors.invalidArgumentType(index, name, "function", vm.typeName(value)))
         end
         return value
+    end
+
+    local function checkThread(vm: any, args: any, index: number, name: string): any
+        if args.n < index then
+            vm.raiseLibrary(errors.missingArgumentExpected(index, name, "thread"))
+        end
+        local value = args[index]
+        if type(value) ~= "thread" then
+            vm.raiseLibrary(errors.invalidArgumentType(index, name, "thread", vm.typeName(value)))
+        end
+        local record = state.threads[value]
+        if record == nil then
+            vm.raiseLibrary(errors.invalidArgumentType(index, name, "thread", "thread"))
+        end
+        return record
     end
 
     local function checkInteger(vm: any, args: any, index: number, name: string): number
@@ -509,7 +525,6 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
                 local left = raw.get(target, i)
                 local right = raw.get(target, j)
                 local result
-                vm.enterNonYieldable()
                 if comparator == nil then
                     result = vm.lessThan(left, right)
                 else
@@ -518,7 +533,6 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
                     local value = vm.call(comparator, compareArgs)[1]
                     result = value ~= nil and value ~= false
                 end
-                vm.leaveNonYieldable()
                 -- shortcut: host tables expose no array capacity, so length growth stands in for upstream's sizearray growth; in-range writes stay allowed.
                 if raw.len(target) > count then
                     vm.raiseLibrary(errors.tableModifiedDuringSort())
@@ -802,6 +816,64 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         clone = cloneCallback,
     }
 
+    local coroutineLibrary = {}
+
+    function coroutineLibrary.create(vm: any, args: any): { any }
+        local fn = checkFunction(vm, args, 1, "create")
+        return { n = 1, [1] = state.coroutine.create(vm, fn).value }
+    end
+
+    function coroutineLibrary.resume(vm: any, args: any): { any }
+        local record = checkThread(vm, args, 1, "resume")
+        local targetArgs = { n = args.n - 1 }
+        for index = 2, args.n do
+            targetArgs[index - 1] = args[index]
+        end
+        return state.coroutine.resume(vm, record, targetArgs, false)
+    end
+
+    function coroutineLibrary.wrap(vm: any, args: any): { any }
+        local fn = checkFunction(vm, args, 1, "wrap")
+        local record = state.coroutine.create(vm, fn)
+        local wrapper = function(context: any, wrapperArgs: any): any
+            return state.coroutine.resume(context, record, wrapperArgs, true)
+        end
+        -- The wrapper is a C-like function: it takes the calling context plus a packed argument table.
+        state.builtinNames[wrapper] = ""
+        return { n = 1, [1] = wrapper }
+    end
+
+    function coroutineLibrary.yield(vm: any, args: any): { any }
+        return state.coroutine.yield(vm, args)
+    end
+
+    function coroutineLibrary.status(vm: any, args: any): { any }
+        local record = checkThread(vm, args, 1, "status")
+        return { n = 1, [1] = state.coroutine.status(vm, record) }
+    end
+
+    function coroutineLibrary.running(vm: any): { any }
+        return { n = 1, [1] = state.coroutine.running(vm) }
+    end
+
+    function coroutineLibrary.isyieldable(vm: any): { any }
+        return { n = 1, [1] = state.coroutine.isyieldable(vm) }
+    end
+
+    function coroutineLibrary.close(vm: any, args: any): { any }
+        local record = checkThread(vm, args, 1, "close")
+        return state.coroutine.close(vm, record)
+    end
+
+    function coroutineLibrary.finally(vm: any, args: any): { any }
+        local record = checkThread(vm, args, 1, "finally")
+        if args.n < 2 or args[2] == nil then
+            vm.raiseLibrary(errors.missingArgument(2))
+        end
+        state.coroutine.addFinalizer(vm, record, args[2])
+        return { n = 0 }
+    end
+
     local root = {
         print = printCallback,
         select = selectCallback,
@@ -825,6 +897,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         string = stringLibrary,
         table = tableLibrary,
         unpack = tableLibrary.unpack,
+        coroutine = coroutineLibrary,
     }
 
     return root, { { name = "", value = inextCallback } }

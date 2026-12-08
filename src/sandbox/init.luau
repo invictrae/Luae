@@ -2,8 +2,9 @@ local stdlib = require("./stdlib")
 
 local sandbox = {}
 
-function sandbox.createRoot(adapter: any): ({ [string]: any }, { { name: string, value: any } })
-    local root, auxiliary = stdlib.create(adapter)
+function sandbox.createRoot(vm: any): ({ [string]: any }, { { name: string, value: any } })
+    local root, auxiliary = stdlib.create(vm)
+    local adapter = vm.adapter
     root._VERSION = "Luau"
     root._G = root
     for _, value in root do
