@@ -102,6 +102,23 @@ assert(
     "extra local initializers did not run under the host loader"
 )
 
+local functions = assert(
+    Luae.compile(
+        "local function f(a, ...) return a, select('#', ...), ... end\n"
+            .. "print(f(1, 2, 3))\n"
+            .. "local t = { value = 10 }\n"
+            .. "function t:add(x) return self.value + x end\n"
+            .. "print(t:add(5))\n"
+            .. "local fs = {}\n"
+            .. "for i = 1, 3 do fs[i] = function() return i end end\n"
+            .. "print(fs[1](), fs[2](), fs[3]())"
+    )
+)
+assert(
+    runModuleChunk(functions):gsub("%s+$", "") == "1 2 2 3\n15\n1 2 3",
+    "functions, varargs and closures did not run under the host loader"
+)
+
 local function builderRejects(action: () -> ())
     local ok, message = pcall(action)
     assert(not ok, "the builder accepted an out-of-range emission")
