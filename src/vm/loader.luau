@@ -15,7 +15,9 @@ local function validateCode(
     numParams: number,
     isVararg: boolean,
     sizeK: number,
-    constantKinds: { number }
+    constantKinds: { number },
+    numUpvalues: number,
+    childCount: number
 )
     local pc = 1
     while pc <= sizeCode do
@@ -32,7 +34,7 @@ local function validateCode(
         local a = math.floor(word / 256) % 256
         local b = math.floor(word / 65536) % 256
         local c = math.floor(word / 16777216) % 256
-        if op ~= OP.PREPVARARGS and a >= maxStack then
+        if op ~= OP.PREPVARARGS and op ~= OP.CAPTURE and a >= maxStack then
             invalid("register out of range")
         end
         if op == OP.LOADK then
@@ -44,7 +46,13 @@ local function validateCode(
             if kind ~= TAG.NIL and kind ~= TAG.BOOLEAN and kind ~= TAG.NUMBER and kind ~= TAG.STRING then
                 invalid("invalid constant for LOADK")
             end
-        elseif op == OP.GETGLOBAL or op == OP.SETGLOBAL or op == OP.GETTABLEKS or op == OP.SETTABLEKS then
+        elseif
+            op == OP.GETGLOBAL
+            or op == OP.SETGLOBAL
+            or op == OP.GETTABLEKS
+            or op == OP.SETTABLEKS
+            or op == OP.NAMECALL
+        then
             if pc == sizeCode then
                 invalid("missing " .. name .. " aux")
             end
@@ -55,6 +63,45 @@ local function validateCode(
             end
             if constantKinds[aux + 1] ~= TAG.STRING then
                 invalid(name .. " constant is not a string")
+            end
+        elseif op == OP.GETUPVAL or op == OP.SETUPVAL then
+            if b >= numUpvalues then
+                invalid("upvalue index out of range")
+            end
+        elseif op == OP.NEWCLOSURE then
+            local d = bytecode.decodeD(word)
+            if d < 0 or d >= childCount then
+                invalid("child proto index out of range")
+            end
+        elseif op == OP.CAPTURE then
+            if a > 2 then
+                invalid("invalid capture type")
+            end
+            if a ~= 2 and b >= maxStack then
+                invalid("register out of range")
+            end
+            if a == 2 and b >= numUpvalues then
+                invalid("upvalue index out of range")
+            end
+        elseif op == OP.NEWTABLE or op == OP.SETLIST then
+            if pc == sizeCode then
+                invalid("missing " .. name .. " aux")
+            end
+            if op == OP.SETLIST then
+                if b >= maxStack then
+                    invalid("register out of range")
+                end
+                if c > 0 and b + c - 2 >= maxStack then
+                    invalid("register out of range")
+                end
+            end
+            pc += 1
+        elseif op == OP.GETVARARGS then
+            if not isVararg then
+                invalid("GETVARARGS in a non-vararg proto")
+            end
+            if b > 0 and a + b - 1 >= maxStack then
+                invalid("register out of range")
             end
         elseif op == OP.CALL then
             if b > 0 and a + b - 1 >= maxStack then
@@ -303,11 +350,13 @@ local function parse(blob: string): any
         if childCount > length then
             invalid("child proto count out of range")
         end
-        for _ = 1, childCount do
+        local childIds = table.create(childCount)
+        for childIndex = 1, childCount do
             local id = readVarInt("child proto id")
             if id >= protoIndex then
                 invalid("child proto refers to a later proto")
             end
+            childIds[childIndex] = id
         end
 
         readVarInt("linedefined")
@@ -398,7 +447,7 @@ local function parse(blob: string): any
         if position - bodyStart ~= size then
             invalid("proto size mismatch")
         end
-        validateCode(code, sizeCode, maxStack, numParams, isVararg, sizeK, constantKinds)
+        validateCode(code, sizeCode, maxStack, numParams, isVararg, sizeK, constantKinds, nups, childCount)
 
         protos[protoIndex + 1] = {
             maxStack = maxStack,
@@ -408,9 +457,18 @@ local function parse(blob: string): any
             code = code,
             constants = constants,
             sizeK = sizeK,
+            childIds = childIds,
             lines = lines,
             debugName = debugName,
         }
+    end
+
+    for _, proto in ipairs(protos) do
+        local children = table.create(#proto.childIds)
+        for index, id in ipairs(proto.childIds) do
+            children[index] = protos[id + 1]
+        end
+        proto.children = children
     end
 
     local main = readVarInt("main proto id")
