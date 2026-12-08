@@ -222,6 +222,17 @@ expect(
     "3\n",
     "continue in repeat evaluates the condition"
 )
+expectError(
+    "repeat\n  if true then continue end\n  local x = 1\nuntil x == 1",
+    "case:4: Local x used in the repeat..until condition is undefined because continue statement on line 2 jumps over it",
+    "continue over a local"
+)
+expectError("local x\nprint(x\n.foo)", "case:3: attempt to index nil with 'foo'", "indexed read line")
+expectError(
+    'print("\\u{110000}")',
+    "case:1: String literal contains malformed escape sequence",
+    "invalid unicode escape"
+)
 expect("_G.value = 5\nprint(value)", "5\n", "the writable environment is _G")
 expect('(print)("x")', "x\n", "parenthesized callee")
 expect("print(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)", "1\t2\t3\t4\t5\t6\t7\t8\t9\t10\n", "many call arguments")
