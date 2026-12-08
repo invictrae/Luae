@@ -342,7 +342,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
         return { n = 1, [1] = vm.typeName(args[1]) }
     end
 
-    local function findCallback(vm: any, args: any): { any }
+    local function stringFindCallback(vm: any, args: any): { any }
         local subject = checkString(vm, args, 1, "find")
         local pattern = checkString(vm, args, 2, "find")
         local init = optInteger(vm, args, 3, "find", 1)
@@ -363,7 +363,7 @@ function stdlib.create(adapter: any): ({ [string]: any }, { { name: string, valu
     end
 
     local stringLibrary = {
-        find = findCallback,
+        find = stringFindCallback,
     }
 
     local function concatCallback(vm: any, args: any): { any }
