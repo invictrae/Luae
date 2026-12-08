@@ -1,5 +1,5 @@
 local bytecode = require("../bytecode")
-local errors = require("./errors")
+local errors = require("../errors")
 local sandbox = require("../sandbox")
 
 local execute = {}

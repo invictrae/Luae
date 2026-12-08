@@ -1,6 +1,6 @@
 local adapterModule = require("../hosts/adapter")
 local compiler = require("../compiler")
-local errors = require("./errors")
+local errors = require("../errors")
 local loader = require("./loader")
 local meta = require("./meta")
 local sandbox = require("../sandbox")
