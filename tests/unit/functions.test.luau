@@ -197,6 +197,20 @@ expectOutput(
     "a constructor tail expands multiple returns"
 )
 expectOutput(
+    'local t = {}\nt[(function() return "k" end)()] = 1\nprint(t.k)',
+    "1\n",
+    "a function expression in an assignment target"
+)
+expectError(
+    "repeat\n"
+        .. "  local n = 1\n"
+        .. "  if n == 1 then continue end\n"
+        .. "  local y = 2\n"
+        .. "until (function() return y end)() == 2",
+    "case:5: Local y used in the repeat..until condition is undefined because continue statement on line 3 jumps over it",
+    "a closure in the repeat condition still reads the declared local"
+)
+expectOutput(
     "local function f() return 1, 2 end\n"
         .. "local function g(a, b, c, d) print(a, b, c, d) end\n"
         .. "g(0, f())\n"
