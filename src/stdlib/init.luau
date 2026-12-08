@@ -59,7 +59,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         end
         local record = state.threads[value]
         if record == nil then
-            vm.raiseLibrary(errors.invalidArgumentType(index, name, "thread", "thread"))
+            vm.raiseLibrary(errors.invalidArgument(index, name, "thread is not from this state"))
         end
         return record
     end

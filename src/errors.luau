@@ -174,15 +174,11 @@ function errors.cannotRegisterFinalizerDead(): string
     return "cannot register a finalizer on dead coroutine"
 end
 
-function errors.cannotRegisterFinalizerMain(): string
-    return "cannot register a finalizer on the main thread"
-end
-
 function errors.cannotRunFinalizersFromWrap(): string
     return "cannot run finalizers from a wrapped coroutine"
 end
 
-function errors.coroutineYielded(): string
+function errors.threadYielded(): string
     return "thread yielded unexpectedly"
 end
 
