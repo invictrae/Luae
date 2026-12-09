@@ -1,7 +1,7 @@
 local Luae = require("../../src")
 local bytecode = require("../../src/bytecode")
-local lune = require("../../src/hosts/lune")
 local loader = require("../../src/vm/loader")
+local lune = require("../../src/hosts/lune")
 
 local function newState(options: any?): any
     local adapter = table.clone(lune)
@@ -73,14 +73,14 @@ end
 assert(countOps("return print", "GETIMPORT") == 1, "the default level is not O1")
 assert(countOps("return print", "GETIMPORT", { optimizationLevel = 0 }) == 0, "O0 emitted GETIMPORT")
 assert(countOps("return print", "GETGLOBAL", { optimizationLevel = 0 }) == 1, "O0 lost GETGLOBAL")
-assert(countOps("--!optimize 2\nreturn print", "GETIMPORT", { optimizationLevel = 0 }) == 1, "a header did not raise the level")
+assert(
+    countOps("--!optimize 2\nreturn print", "GETIMPORT", { optimizationLevel = 0 }) == 1,
+    "a header did not raise the level"
+)
 assert(countOps("--!optimize 0\nreturn print", "GETIMPORT") == 0, "a header did not lower the level")
 assert(countOps("--!optimize 1\nreturn print", "GETIMPORT", { optimizationLevel = 0 }) == 1, "a header did not set O1")
 assert(countOps("--!optimize 2\n--!optimize 0\nreturn print", "GETIMPORT") == 0, "the last header did not win")
-assert(
-    countOps("return math.abs(-1)", "FASTCALL1", { optimizationLevel = 0 }) == 0,
-    "O0 emitted a FASTCALL"
-)
+assert(countOps("return math.abs(-1)", "FASTCALL1", { optimizationLevel = 0 }) == 0, "O0 emitted a FASTCALL")
 assert(countOps("return pcall(print)", "FASTPCALL", { optimizationLevel = 0 }) == 0, "O0 emitted FASTPCALL")
 
 -- Imports cover bare globals and up to three names, and never a global written anywhere in the chunk.
