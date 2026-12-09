@@ -694,6 +694,7 @@ local function createContext(vm: any, environment: any, chunkName: string): any
         tableIterator = vm.tableIterator,
         environment = environment,
         chunkName = chunkName,
+        source = errors.shortSource(chunkName),
         frames = {},
         handlerDepth = 0,
         -- Yieldability mirrors upstream nCcalls/baseCcalls; library calls into user code raise calls above baseCalls.
