@@ -111,7 +111,7 @@ local co = coroutine.create(inner)
 coroutine.resume(co)
 return debug.traceback(co), debug.info(co, 0, "l"), debug.info(co, 1, "n"), debug.info(co, 1, "f") == inner
 ]],
-    { "case:3 function inner\n", -1, "inner", true },
+    { "case:2 function inner\n", -1, "inner", true },
     "suspended thread"
 )
 
@@ -127,7 +127,7 @@ local co = coroutine.create(halp)
 coroutine.resume(co, 0 / 0, 42)
 return debug.traceback(co), debug.info(co, 0, "l"), debug.info(co, 0, "f") == halp
 ]],
-    { "case:4 function halp\n", 4, true },
+    { "case:3 function halp\n", 3, true },
     "errored thread"
 )
 
