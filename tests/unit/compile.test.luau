@@ -166,7 +166,7 @@ end
 local function scaled(value: number): number
     return value * 2
 end
-@deprecated("use pick")
+@[deprecated({ use = "pick" })]
 @checked
 local function legacy(value: number): number
     return value
@@ -231,6 +231,13 @@ rejectsConstruct("if const x = 1 then end", "if const")
 rejectsConstruct("while local x = 1 do end", "while local")
 rejectsConstruct("while const x = 1 do end", "while const")
 rejectsConstruct("declare function f() end", "Declaration syntax")
+rejectsConstruct("const a, b = 1", "Missing initializer")
+rejectsConstruct("const a", "Missing initializer")
+
+local chainedCast, chainedCastMessage = Luae.compile("local x = 1 :: number :: any")
+assert(chainedCast == nil and chainedCastMessage:find("Expected", 1, true) ~= nil, "chained casts compiled")
+local newlineCall, newlineCallMessage = Luae.compile('local f = print\nf\n("x")')
+assert(newlineCall == nil and newlineCallMessage:find("Ambiguous syntax", 1, true) ~= nil, "a newline call compiled")
 
 -- Debug levels: g0 omits everything, g1 adds lines and names, g2 adds locals and upvalues.
 local debugSource = [[

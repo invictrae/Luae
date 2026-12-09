@@ -139,7 +139,7 @@ local function resolve(name: string): ast.Local?
 end
 
 local parseExpr: (number) -> ast.Expr
-local parseSuffixedExpr: (boolean?) -> ast.Expr
+local parseSuffixedExpr: () -> ast.Expr
 local parseIfStatementRest: (number) -> ast.Stat
 local parseFunctionBody: (boolean, string?, number?) -> ast.Expr
 local parseTableConstructor: (number) -> ast.Expr
@@ -201,7 +201,7 @@ local function parseSuffixArguments(): { ast.Expr }
     fail(token, "Expected '('")
 end
 
-local function parseSuffixes(expr: ast.Expr, allowNewlineCall: boolean?): ast.Expr
+local function parseSuffixes(expr: ast.Expr): ast.Expr
     while true do
         local token = peek()
         local trailingEdge = expr.endLine or expr.line
@@ -217,7 +217,7 @@ local function parseSuffixes(expr: ast.Expr, allowNewlineCall: boolean?): ast.Ex
             expr = ast.index(expr, key, token.line)
             expr.endLine = close.line
         elseif token.kind == "symbol" and token.value == "(" then
-            if not allowNewlineCall and token.line ~= trailingEdge then
+            if token.line ~= trailingEdge then
                 fail(
                     token,
                     "Ambiguous syntax: this looks like an argument list for a function call, but could also be a start of new statement; use ';' to separate statements"
@@ -241,6 +241,12 @@ local function parseSuffixes(expr: ast.Expr, allowNewlineCall: boolean?): ast.Ex
                 advance()
                 parseTypeParams()
                 expectSymbol(">")
+            end
+            if checkSymbol("(") and peek().line ~= name.line then
+                fail(
+                    peek(),
+                    "Ambiguous syntax: this looks like an argument list for a function call, but could also be a start of new statement; use ';' to separate statements"
+                )
             end
             local callee = ast.indexName(expr, name.value, name.line, expr.line)
             expr = ast.call(callee, parseSuffixArguments(), expr.line, true)
@@ -364,13 +370,13 @@ function parseExpr(limit: number): ast.Expr
     return left
 end
 
-function parseSuffixedExpr(allowNewlineCall: boolean?): ast.Expr
+function parseSuffixedExpr(): ast.Expr
     local expr = parseSimpleExpr()
     local kind = expr.kind
     if kind == "Local" or kind == "Global" or kind == "Group" then
-        expr = parseSuffixes(expr, allowNewlineCall)
+        expr = parseSuffixes(expr)
     end
-    while checkSymbol("::") do
+    if checkSymbol("::") then
         advance()
         parseType()
         expr.asserted = true
@@ -453,20 +459,78 @@ local ATTRIBUTE_NAMES = {
     deprecated = true,
 }
 
-local function parseAttributeArguments()
+local function isConstantLiteral(expr: ast.Expr): boolean
+    local kind = expr.kind
+    return kind == "Nil" or kind == "Boolean" or kind == "Number" or kind == "String"
+end
+
+local function isLiteralTable(expr: ast.Expr): boolean
+    if expr.kind ~= "Table" then
+        return false
+    end
+    for _, item in ipairs(expr.items) do
+        if item.itemKind == "keyed" then
+            return false
+        elseif not isConstantLiteral(item.value) and not isLiteralTable(item.value) then
+            return false
+        end
+    end
+    return true
+end
+
+local function validateAttributeArguments(token: any, name: string, args: { ast.Expr })
+    for _, argument in ipairs(args) do
+        if not isConstantLiteral(argument) and not isLiteralTable(argument) then
+            fail(token, "Only literals can be passed as arguments for attributes")
+        end
+    end
+    if name ~= "deprecated" or #args == 0 then
+        return
+    end
+    if #args > 1 then
+        fail(token, "@deprecated can be parametrized only by 1 argument")
+    end
+    local argument = args[1]
+    if argument.kind ~= "Table" then
+        fail(argument, "Unknown argument type for @deprecated")
+    end
+    for _, item in ipairs(argument.items) do
+        if item.itemKind ~= "record" then
+            fail(item, "Only constants keys 'use' and 'reason' are allowed for @deprecated attribute")
+        end
+        local key = item.key.value
+        if key ~= "use" and key ~= "reason" then
+            fail(
+                item.key,
+                string.format(
+                    "Unknown argument '%s' for @deprecated. Only string constants for 'use' and 'reason' are allowed",
+                    key
+                )
+            )
+        elseif item.value.kind ~= "String" then
+            fail(item.value, string.format("Only constant string allowed as value for '%s'", key))
+        end
+    end
+end
+
+local function parseAttributeArguments(): { ast.Expr }
     local token = peek()
     if token.kind == "symbol" and token.value == "(" then
         advance()
+        local args = {}
         if not checkSymbol(")") then
-            parseExprList()
+            args = parseExprList()
         end
         expectSymbol(")")
+        return args
     elseif token.kind == "symbol" and token.value == "{" then
         advance()
-        parseTableConstructor(token.line)
+        return { parseTableConstructor(token.line) }
     elseif token.kind == "string" then
         advance()
+        return { ast.string(token.value, token.line) }
     end
+    return {}
 end
 
 function parseAttributes()
@@ -483,7 +547,6 @@ function parseAttributes()
                 fail(token, "Cannot duplicate attribute '@" .. token.value .. "'")
             end
             seen[token.value] = true
-            parseAttributeArguments()
         elseif token.kind == "attributeOpen" then
             advance()
             if checkSymbol("]") then
@@ -497,7 +560,7 @@ function parseAttributes()
                     fail(name, "Cannot duplicate attribute '@" .. name.value .. "'")
                 end
                 seen[name.value] = true
-                parseAttributeArguments()
+                validateAttributeArguments(name, name.value, parseAttributeArguments())
                 if not matchSymbol(",") then
                     break
                 end
@@ -821,7 +884,7 @@ function parseFunctionBody(hasSelf: boolean, debugName: string?, functionLine: n
 end
 
 local function parseExpressionStatement(): ast.Stat
-    local first = parseSuffixedExpr(true)
+    local first = parseSuffixedExpr()
     local token = peek()
     if token.kind == "symbol" and (token.value == "," or token.value == "=") then
         local vars = { first }
@@ -1000,6 +1063,16 @@ local function parseLocalStatement(isConst: boolean?): ast.Stat
     local values = {}
     if matchSymbol("=") then
         values = parseExprList()
+    end
+    if isConst then
+        local enough = #values == #names
+        if #values > 0 then
+            local last = values[#values]
+            enough = enough or last.kind == "Call" or last.kind == "Vararg"
+        end
+        if not enough then
+            fail({ line = line }, "Missing initializer in const declaration")
+        end
     end
     local vars = {}
     for index, name in ipairs(names) do
