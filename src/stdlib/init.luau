@@ -1031,6 +1031,29 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         return { n = 1, [1] = errors.debugTraceback(frames, level, message) }
     end
 
+    local function numberArgument(vm: any, args: any, index: number, name: string): number
+        if args.n < index then
+            vm.raiseLibrary(errors.missingArgumentExpected(index, name, "number"))
+        end
+        local value = tonumber(args[index])
+        if value == nil then
+            vm.raiseLibrary(errors.invalidArgumentType(index, name, "number", vm.typeName(args[index])))
+        end
+        return value
+    end
+
+    local function mathFunction(name: string): any
+        return function(vm: any, args: any): { any }
+            return { n = 1, [1] = adapter.math[name](numberArgument(vm, args, 1, name)) }
+        end
+    end
+
+    -- shortcut: only the math functions the debug case reads, complete with the math library ticket.
+    local mathLibrary = {
+        cos = mathFunction("cos"),
+        sqrt = mathFunction("sqrt"),
+    }
+
     local root = {
         print = printCallback,
         select = selectCallback,
@@ -1051,6 +1074,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         newproxy = newproxyCallback,
         type = typeCallback,
         typeof = typeofCallback,
+        math = mathLibrary,
         string = stringLibrary,
         table = tableLibrary,
         unpack = tableLibrary.unpack,
