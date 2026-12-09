@@ -50,6 +50,7 @@ pin(errors.forValue("step", "string"), "invalid 'for' step (number expected, got
 pin(errors.tableIndexNil(), "table index is nil", "nil key")
 pin(errors.tableIndexNaN(), "table index is NaN", "NaN key")
 pin(errors.readonlyTable(), "attempt to modify a readonly table", "readonly table")
+pin(errors.cannotChangeEnvironment(), "'setfenv' cannot change environment of given object", "setfenv target")
 pin(errors.stackOverflow(), "stack overflow", "stack overflow")
 pin(errors.errorInErrorHandling(), "error in error handling", "error in error handling")
 
