@@ -359,6 +359,9 @@ function parseTableConstructor(line: number): ast.Expr
             local name = advance()
             advance()
             local value = parseExpr(0)
+            if value.kind == "Function" then
+                value.debugName = name.value
+            end
             item = ast.tableItem("record", ast.string(name.value, name.line), value, value.line)
         else
             local value = parseExpr(0)
