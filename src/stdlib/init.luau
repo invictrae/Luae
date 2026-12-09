@@ -479,6 +479,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         end
     end
 
+    -- Numeric output comes from the host snprintf, so ties and out-of-range casts follow the host C runtime. Upgrade if the host drifts from the oracle.
     local function formatCallback(vm: any, args: any): { any }
         if args.n < 1 then
             vm.raiseLibrary(errors.missingArgumentExpected(1, "format", "string"))
