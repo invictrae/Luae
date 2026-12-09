@@ -513,10 +513,11 @@ local function unwind(context: any, depth: number)
     end
 end
 
-local function makeClosure(context: any, proto: any, upvalues: { any }): any
+local function makeClosure(context: any, proto: any, upvalues: { any }, source: string): any
     local metadata = {
         proto = proto,
         upvalues = upvalues,
+        source = source,
     }
     -- A closure runs on the calling thread, so the trampoline resolves the active thread context.
     local vm = context.vm
@@ -559,7 +560,7 @@ local function pushFrame(
         closure = metadata.closure or nil,
         pc = 1,
         line = 0,
-        source = errors.shortSource(context.chunkName),
+        source = metadata.source or context.source,
         name = proto.debugName,
         registers = registers,
         varargs = varargs,
@@ -875,7 +876,7 @@ function runFrames(context: any): any
                 end
                 capturePc += 1
             end
-            registers[a] = makeClosure(context, child, upvalues)
+            registers[a] = makeClosure(context, child, upvalues, frame.source)
             nextPc = capturePc
         elseif op == OP.NAMECALL then
             local name = constants[code[pc + 1] + 1]
