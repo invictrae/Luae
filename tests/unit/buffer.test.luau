@@ -83,11 +83,11 @@ expectOutput(
         .. "buffer.copy(b, 30, b, 10, 5)\n"
         .. "print(buffer.readstring(b, 30, 5))\n"
         .. "buffer.fill(b, 0, 0x61, 3)\n"
-        .. "print(buffer.tostring(b):sub(1, 5), buffer.len(b), #b)\n"
+        .. "print(buffer.tostring(b):sub(1, 5), buffer.len(b))\n"
         .. "local s = buffer.fromstring('abcd\\0ef')\n"
         .. "print(buffer.tostring(s) == 'abcd\\0ef', buffer.len(s))\n"
-        .. "print(#buffer.create(7), #buffer.fromstring('xyz'))\n",
-    "hello\0\0\0\0\0\0!\nhello\nhello\naaa\0\0\t64\t64\ntrue\t7\n7\t3\n",
+        .. "print(buffer.len(buffer.create(7)), buffer.len(buffer.fromstring('xyz')))\n",
+    "hello\0\0\0\0\0\0!\nhello\nhello\naaa\0\0\t64\ntrue\t7\n7\t3\n",
     "string moves, fills and lengths"
 )
 
@@ -138,6 +138,7 @@ expectOutput(
 )
 
 expectError("buffer.create(-1)", "case:1: invalid argument #1 to 'create' (size)", "negative buffer size")
+expectError("return #buffer.create(4)", "case:1: attempt to get length of a buffer value", "no length operator")
 expectError("buffer.create(-1000000)", "case:1: invalid argument #1 to 'create' (size)", "large negative size")
 expectError("buffer.readi8(buffer.create(8), 8)", "case:1: buffer access out of bounds", "read past the end")
 expectError("buffer.readi8(buffer.create(8), -1)", "case:1: buffer access out of bounds", "negative read offset")
