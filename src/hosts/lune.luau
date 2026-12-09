@@ -21,6 +21,7 @@ return {
         lower = string.lower,
         upper = string.upper,
         reverse = string.reverse,
+        find = string.find,
     },
     number = {
         tonumber = tonumber,
