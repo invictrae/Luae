@@ -1,7 +1,7 @@
 local Luae = require("../../src")
 local lune = require("../../src/hosts/lune")
 
-local function capture(): (any, { string })
+local function capture(preFreeze: any?): (any, { string })
     local lines = {}
     local adapter = table.clone(lune)
     adapter.output = {
@@ -9,11 +9,12 @@ local function capture(): (any, { string })
             lines[#lines + 1] = text
         end,
     }
-    return Luae.createState(adapter), lines
+    local options = if preFreeze ~= nil then { preFreeze = preFreeze } else nil
+    return Luae.createState(adapter, options), lines
 end
 
-local function expectOutput(source: string, expected: string, label: string?)
-    local state, lines = capture()
+local function expectOutput(source: string, expected: string, label: string?, preFreeze: any?)
+    local state, lines = capture(preFreeze)
     local script, message = state:createScript(source, { chunkName = "=case" })
     assert(script ~= nil, tostring(message))
     local ok, value = script:run()
@@ -64,23 +65,6 @@ local function installHelpers(context: any)
         end
         error(member .. " is not a valid member of vector", 0)
     end
-end
-
-local function expectHelperOutput(source: string, expected: string, label: string)
-    local lines = {}
-    local adapter = table.clone(lune)
-    adapter.output = {
-        write = function(text: string)
-            lines[#lines + 1] = text
-        end,
-    }
-    local state = Luae.createState(adapter, { preFreeze = installHelpers })
-    local script, message = state:createScript(source, { chunkName = "=case" })
-    assert(script ~= nil, tostring(message))
-    local ok, value = script:run()
-    assert(ok == true, string.format("%s: %s", label, tostring(value)))
-    local text = table.concat(lines)
-    assert(text == expected, string.format("%s: expected %q, got %q", label, expected, text))
 end
 
 expectOutput(
@@ -170,7 +154,7 @@ expectOutput(
     "vector metatable is frozen and shared"
 )
 
-expectHelperOutput(
+expectOutput(
     "local v = vector.create(1, 2, 2)\n"
         .. "print(v.Magnitude)\n"
         .. "print(vector.create(2, 0, 0).Unit == vector.create(1, 0, 0))\n"
@@ -180,7 +164,8 @@ expectHelperOutput(
         .. "print(pcall(function() return v:Dot('a') end))\n",
     "3\ntrue\n31\ntrue\nfalse\tmissing argument #2 (vector expected)\n"
         .. "false\tinvalid argument #2 (vector expected, got string)\n",
-    "pre-freeze vector helpers"
+    "pre-freeze vector helpers",
+    installHelpers
 )
 
 expectError("vector.create(1)", "case:1: missing argument #2 to 'create' (number expected)", "create arity")
