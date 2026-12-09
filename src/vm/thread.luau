@@ -10,7 +10,6 @@ local function finish(record: any, ok: boolean, results: any): ...any
         record.errored = true
         record.error = results[1]
         record.traceback = errors.hostTraceback(record.context.frames)
-        execute.unwind(record.context, 0)
     end
     return record.done, ok, results
 end
