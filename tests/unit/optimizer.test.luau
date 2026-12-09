@@ -140,6 +140,15 @@ do
 end
 assert(findOp("return pcall(print)", "FASTPCALL") ~= nil, "pcall did not use FASTPCALL")
 assert(findOp("return xpcall(print, print)", "FASTPCALL") ~= nil, "xpcall did not use FASTPCALL")
+assert(findOp("local m = math\nreturn m.abs(-1)", "FASTCALL1") ~= nil, "a local library alias was not fast-called")
+assert(
+    findOp("local m = math or {}\nreturn m.abs(-1)", "FASTCALL1") ~= nil,
+    "a conditional library alias was not fast-called"
+)
+assert(
+    findOp("local m = math\nm = {}\nreturn m.abs(-1)", "FASTCALL1") == nil,
+    "a written library alias was fast-called"
+)
 
 -- Compiling the same source twice at O1 is byte-identical.
 local twiceSource = [[
@@ -187,13 +196,27 @@ end
 -- An environment made unsafe by setfenv takes the fallback path for GETIMPORT and FASTCALL.
 do
     local source = [[
-setfenv(1, { math = { pi = 42, abs = function() return 99 end } })
-return math.pi, math.abs(-1)
+setfenv(1, { math = { pi = 42, abs = function() return 99 end, max = function(a, b) return a + b end } })
+local n = -1
+return math.pi, math.abs(-1), math.max(1, 2), math.abs(n)
 ]]
     local zero = assert(run(source, { optimizationLevel = 0 }))
     local one = assert(run(source, { optimizationLevel = 1 }))
     assert(zero[1] == 42 and one[1] == 42, "GETIMPORT did not fall back on an unsafe environment")
-    assert(zero[2] == 99 and one[2] == 99, "FASTCALL did not fall back on an unsafe environment")
+    assert(zero[2] == 99 and one[2] == 99, "FASTCALL1 did not fall back on an unsafe environment")
+    assert(zero[3] == 3 and one[3] == 3, "FASTCALL2K did not fall back on an unsafe environment")
+    assert(zero[4] == 99 and one[4] == 99, "FASTCALL1 lost its fallback argument move")
+end
+
+-- A capability shadows the root, so an import may not bypass it.
+do
+    local state = newState()
+    local script = assert(state:createScript("return math.pi", {
+        chunkName = "=case",
+        capabilities = { math = { pi = 7 } },
+    }))
+    local results = table.pack(script:run())
+    assert(results[1] == true and results[2] == 7, "a capability did not shadow the root")
 end
 
 print("optimizer: ok")
