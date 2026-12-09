@@ -134,7 +134,8 @@ return debug.traceback(co), debug.info(co, 0, "l"), debug.info(co, 0, "f") == ha
 -- argument errors match upstream wording and numbering, with the thread shifting indexes
 expectResults(
     [[
-local co = coroutine.create(function() end)
+local co = coroutine.create(function() coroutine.yield() end)
+coroutine.resume(co)
 return select(2, pcall(debug.info)),
     select(2, pcall(debug.info, 1)),
     select(2, pcall(debug.info, co, 1)),
