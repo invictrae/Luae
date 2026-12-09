@@ -463,7 +463,11 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
                 vm.raiseLibrary(errors.invalidArgument(index, "char", "invalid value"))
             end
         end
-        return { n = 1, [1] = adapter.string.char(table.unpack(args, 1, args.n)) }
+        local pieces = {}
+        for index = 1, args.n, 4096 do
+            pieces[#pieces + 1] = adapter.string.char(table.unpack(args, index, math.min(index + 4095, args.n)))
+        end
+        return { n = 1, [1] = table.concat(pieces) }
     end
 
     local function checkFormatNumber(vm: any, args: any, index: number)
@@ -479,7 +483,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         end
     end
 
-    -- Numeric output comes from the host snprintf, so ties and out-of-range casts follow the host C runtime. Upgrade if the host drifts from the oracle.
+    -- format values cross into the host via table.unpack, so roughly 8000 args hit the host stack limit; raise this if a case needs more
     local function formatCallback(vm: any, args: any): { any }
         if args.n < 1 then
             vm.raiseLibrary(errors.missingArgumentExpected(1, "format", "string"))
@@ -585,6 +589,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
                 end
             end
         end
+        -- numeric output comes from the host's snprintf, so tie-breaking and out-of-range casts follow the host C runtime; revisit if the host drifts from the oracle
         return { n = 1, [1] = adapter.format.format(table.unpack(values, 1, values.n)) }
     end
 

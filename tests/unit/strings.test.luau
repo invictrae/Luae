@@ -272,7 +272,9 @@ expectOutput(
         .. "print(select('#', string.byte('abc', 2147483648)))\n"
         .. "print(pcall(string.char, 0/0))\n"
         .. "print(pcall(tonumber, '10', 0/0))\n"
-        .. "print(pcall(tonumber, '10', 1/0))",
+        .. "print(pcall(tonumber, '10', 1/0))\n"
+        .. "local big = string.char(table.unpack(table.create(7999, 65)))\n"
+        .. "print(#big, big:sub(1, 3))",
     "true\t\n"
         .. "true\t\n"
         .. "true\t\n"
@@ -281,7 +283,8 @@ expectOutput(
         .. "0\n"
         .. "false\tinvalid argument #1 to 'char' (invalid value)\n"
         .. "false\tinvalid argument #2 to 'tonumber' (base out of range)\n"
-        .. "false\tinvalid argument #2 to 'tonumber' (base out of range)\n",
+        .. "false\tinvalid argument #2 to 'tonumber' (base out of range)\n"
+        .. "7999\tAAA\n",
     "out-of-range numbers convert like luaL_checkinteger"
 )
 
