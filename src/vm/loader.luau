@@ -384,7 +384,7 @@ local function parse(blob: string): any
             childIds[childIndex] = id
         end
 
-        readVarInt("linedefined")
+        local linedefined = readVarInt("linedefined")
         local debugNameId = readVarInt("debugname")
         if not isValidStringId(debugNameId) then
             invalid("invalid string id")
@@ -484,6 +484,7 @@ local function parse(blob: string): any
             sizeK = sizeK,
             childIds = childIds,
             lines = lines,
+            linedefined = linedefined,
             debugName = debugName,
         }
     end
