@@ -95,6 +95,8 @@ expectOutput(
         .. "print(string.format('%g %G', 0.0001, 1e20))\n"
         .. "print(string.format('%% %s %s', 'x', 12))\n"
         .. "print(string.format('%q', 'x'), string.format('%q', '\\0') == '\"\\\\000\"')\n"
+        .. "print(string.format('%q', '\\0') == '\"\\\\000\"', string.format('%q', '\\r') == '\"\\\\r\"')\n"
+        .. "print(string.format('\\0%c\\0%c%x\\0', string.byte('\\xe4'), string.byte('b'), 140) == '\\0\\xe4\\0b8c\\0')\n"
         .. "print(string.format('%*', 1/3), string.format('%*', true))\n"
         .. "print(string.format('%*', setmetatable({}, { __tostring = function() return 'ok' end })))\n"
         .. "print(string.format('%*', 'a\\0b') == 'a\\0b')\n"
@@ -106,6 +108,8 @@ expectOutput(
         .. "0.0001 1E+20\n"
         .. "% x 12\n"
         .. '"x"\ttrue\n'
+        .. "true\ttrue\n"
+        .. "true\n"
         .. "0.3333333333333333\ttrue\n"
         .. "ok\n"
         .. "true\n"
