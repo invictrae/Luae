@@ -190,6 +190,18 @@ do
     local loaded = assert(state:createScript("loadstring('return 1')", { chunkName = "=case" }))
     assert(loaded:run() == true, "the loadstring script failed")
     assert(not environments.isSafe(loaded.environment), "loadstring left its environment safe")
+
+    local failedLoad = assert(state:createScript("return loadstring('return (')", { chunkName = "=case" }))
+    assert(failedLoad:run() == true, "the failed loadstring script failed")
+    assert(not environments.isSafe(failedLoad.environment), "a failed loadstring left its environment safe")
+
+    local rejected = {}
+    local rejectedSet = assert(state:createScript("return pcall(setfenv, print, target)", {
+        chunkName = "=case",
+        capabilities = { target = rejected },
+    }))
+    assert(rejectedSet:run() == true, "the rejected setfenv script failed")
+    assert(not environments.isSafe(rejected), "a rejected setfenv left its target safe")
 end
 
 -- Missing capabilities read nil and injected values stay host-owned.
