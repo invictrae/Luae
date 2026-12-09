@@ -35,7 +35,7 @@ end
 function mathlib.create(adapter: any): any
     local libm = adapter.math
     local huge = libm.huge
-    local rng = pcg32.create()
+    local rng = pcg32.create(adapter)
     rng.seed(0)
 
     local function unary(name: string): any

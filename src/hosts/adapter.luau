@@ -6,6 +6,20 @@ local REQUIRED = {
     { "number", { "tonumber", "tostring" } },
     { "format", { "format" } },
     {
+        "bit",
+        {
+            "band",
+            "bor",
+            "bxor",
+            "bnot",
+            "lshift",
+            "rshift",
+            "lrotate",
+            "rrotate",
+            "byteswap",
+        },
+    },
+    {
         "math",
         {
             "abs",

@@ -30,6 +30,17 @@ return {
     format = {
         format = string.format,
     },
+    bit = {
+        band = bit32.band,
+        bor = bit32.bor,
+        bxor = bit32.bxor,
+        bnot = bit32.bnot,
+        lshift = bit32.lshift,
+        rshift = bit32.rshift,
+        lrotate = bit32.lrotate,
+        rrotate = bit32.rrotate,
+        byteswap = bit32.byteswap,
+    },
     math = {
         abs = math.abs,
         acos = math.acos,
