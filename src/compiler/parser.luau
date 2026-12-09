@@ -619,21 +619,6 @@ local function parseTypeList(): (number, boolean, boolean)
     return count, pack, named
 end
 
-local function parseReturnType()
-    if checkSymbol("...") then
-        advance()
-        parseType()
-    elseif peek().kind == "name" and peek(1).kind == "symbol" and peek(1).value == "..." then
-        advance()
-        advance()
-    elseif checkSymbol("(") then
-        parseSimpleType(true)
-        parseTypeSuffix()
-    else
-        parseType()
-    end
-end
-
 local function parseFunctionType(allowPack: boolean)
     local token = peek()
     local hasGenerics = false
@@ -645,7 +630,7 @@ local function parseFunctionType(allowPack: boolean)
     local count, pack, named = parseTypeList()
     expectSymbol(")")
     if matchSymbol("->") then
-        parseReturnType()
+        parsePackValue()
         return
     end
     if hasGenerics or named then
@@ -820,7 +805,7 @@ function parseFunctionBody(hasSelf: boolean, debugName: string?, functionLine: n
     end
     expectSymbol(")")
     if matchSymbol(":") then
-        parseReturnType()
+        parsePackValue()
     end
     local savedLoopDepth = loopDepth
     loopDepth = 0
