@@ -18,6 +18,17 @@ local function expectOutput(source: string, expected: string, label: string?)
     assert(text == expected, string.format("%s: expected %q, got %q", label or source, expected, text))
 end
 
+local function expectError(source: string, expected: string, label: string?)
+    local adapter = table.clone(lune)
+    adapter.output = { write = function() end }
+    local state = Luae.createState(adapter)
+    local script, message = state:createScript(source, { chunkName = "=case" })
+    assert(script ~= nil, tostring(message))
+    local ok, value = script:run()
+    assert(ok == false, string.format("%s: expected an error", label or source))
+    assert(value == expected, string.format("%s: expected %q, got %q", label or source, expected, tostring(value)))
+end
+
 expectOutput(
     "print(string.find('abcabc', 'bc'))\nprint(string.find('abcabc', 'bc', 3))\n"
         .. "print(string.find('abcabc', 'a', -3))\nprint(string.find('abc', 'a', 0))\n"
@@ -212,6 +223,34 @@ expectOutput(
         .. "print(shadowsString('hello'), shadowsString(1))",
     "1 2 2\n2\nValue is hello\tValue is 1\n",
     "interpolation evaluates each expression once in order"
+)
+
+expectOutput(
+    "local s = string.rep('a', 8000)\n"
+        .. "print(select('#', string.byte(s, 1, 7997)))\n"
+        .. "print(pcall(function() return select('#', string.byte(s, 1, 7998)) end))\n"
+        .. "print(pcall(function() return select('#', string.byte(s, 1, 7997, 1)) end))\n"
+        .. "print(string.char(65.9) == 'A', string.sub(123, 2) == '23')\n"
+        .. "print('a\\0b' .. 1 == 'a\\0b1', 1 .. 2 .. 3)\n"
+        .. "print(#string.rep('\\0', 3))",
+    "7997\n"
+        .. "false\tcase:3: stack overflow (string slice too long)\n"
+        .. "false\tcase:4: stack overflow (string slice too long)\n"
+        .. "true\ttrue\n"
+        .. "true\t123\n"
+        .. "3\n",
+    "string limits, coercion and NUL concatenation"
+)
+
+expectError(
+    'local x = "a\\\nb"\nx.y = 1',
+    "case:3: attempt to index string with 'y'",
+    "an escaped newline advances the source line"
+)
+expectError(
+    "local x = [[\na\nb]]\nx.y = 1",
+    "case:4: attempt to index string with 'y'",
+    "a long string advances the source line"
 )
 
 print("strings: ok")
