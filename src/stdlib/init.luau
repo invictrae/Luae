@@ -395,6 +395,9 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         local patternText = checkString(vm, args, 2, "gsub")
         local replacement = args[3]
         local max = optInteger(vm, args, 4, "gsub", #subject + 1)
+        if args.n < 3 then
+            vm.raiseLibrary(errors.missingArgumentExpected(3, "gsub", "string/function/table"))
+        end
         local kind = type(replacement)
         if kind ~= "number" and kind ~= "string" and kind ~= "function" and kind ~= "table" then
             vm.raiseLibrary(errors.invalidArgumentType(3, "gsub", "string/function/table", vm.typeName(replacement)))

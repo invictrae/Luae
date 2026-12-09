@@ -177,6 +177,18 @@ expectOutput(
 )
 
 expectOutput(
+    "print(pcall(string.gsub, 'a', 'a'))\n"
+        .. "print(pcall(string.gsub, 'a', 'a', nil))\n"
+        .. "print(pcall(string.gsub, 'a', 'a', true))\n"
+        .. "print(pcall(string.gsub, 'a', 'a', nil, 'x'))\n",
+    "false\tmissing argument #3 to 'gsub' (string/function/table expected)\n"
+        .. "false\tinvalid argument #3 to 'gsub' (string/function/table expected, got nil)\n"
+        .. "false\tinvalid argument #3 to 'gsub' (string/function/table expected, got boolean)\n"
+        .. "false\tinvalid argument #4 to 'gsub' (number expected, got string)\n",
+    "gsub argument errors"
+)
+
+expectOutput(
     "local co = coroutine.create(function()\n"
         .. "  print(pcall(function()\n"
         .. "    return string.gsub('a', 'a', function(c) coroutine.yield() return c end)\n"
