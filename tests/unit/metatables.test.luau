@@ -291,7 +291,7 @@ do
     local vec = lune.vector.create(1, 2, 3)
     local script = assert(
         state:createScript(
-            "print(getmetatable(vec).marker == mt, typeof(vec))\nprint(pcall(function() return vec.x end))",
+            "print(getmetatable(vec).marker == mt, typeof(vec))\nprint(vec.x, pcall(function() return vec.zz end))",
             {
                 chunkName = "=case",
                 capabilities = { vec = vec, mt = marker },
@@ -300,7 +300,7 @@ do
     )
     local ok, value = script:run()
     assert(ok == true, tostring(value))
-    assert(table.concat(lines) == "true\tvec\nfalse\tcase:2: attempt to index vec with 'x'\n", table.concat(lines))
+    assert(table.concat(lines) == "true\tvec\n1\tfalse\tcase:2: attempt to index vec with 'zz'\n", table.concat(lines))
 end
 
 do
