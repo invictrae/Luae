@@ -256,4 +256,28 @@ function errors.hostTraceback(frames: { any }): string
     return table.concat(parts)
 end
 
+-- debug.traceback skips C frames and never compacts or truncates.
+function errors.debugTraceback(frames: { any }, level: number, message: string?): string
+    local parts = {}
+    if message ~= nil then
+        parts[#parts + 1] = message .. "\n"
+    end
+    local index = #frames - level
+    while index >= 1 do
+        local frame = frames[index]
+        if frame.kind ~= "c" then
+            local text = frame.source
+            if frame.line > 0 then
+                text ..= ":" .. frame.line
+            end
+            if frame.name ~= nil and frame.name ~= "" then
+                text ..= " function " .. frame.name
+            end
+            parts[#parts + 1] = text .. "\n"
+        end
+        index -= 1
+    end
+    return table.concat(parts)
+end
+
 return errors
