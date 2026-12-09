@@ -111,6 +111,11 @@ expect(
     "and/or select operands"
 )
 expect("local a = nil\nlocal b = 5\nprint(a or b, a and b, b and a, b or a)", "5\tnil\tnil\t5\n", "and/or on locals")
+expect(
+    "print((1 == 1) and (2 == 2), (true) and (false), (nil) or (1), (1) and (2))",
+    "true\tfalse\t1\t2\n",
+    "and/or with grouped operands"
+)
 expect("print(if nil then 1 else 2, if 1 then 2 else 3)", "2\t2\n", "if-expression values")
 expect("print(if false then 1 elseif true then 2 else 3)", "2\n", "if-expression elseif")
 
