@@ -1,4 +1,4 @@
--- string.pack, string.unpack and string.packsize, ported from lstrlib.cpp over the host byte floor.
+-- string.pack, string.unpack and string.packsize, ported from lstrlib.cpp over the host primitive floor.
 local errors = require("../errors")
 
 local pack = {}
@@ -34,6 +34,17 @@ local function nativeLittle(adapter: any): boolean
         NATIVE_LITTLE = adapter.buffer.readu8(probe, 0) == 1
     end
     return NATIVE_LITTLE
+end
+
+local function createHeader(adapter: any, name: string): any
+    local native = nativeLittle(adapter)
+    return {
+        byte = adapter.string.byte,
+        native = native,
+        little = native,
+        maxalign = 1,
+        name = name,
+    }
 end
 
 local function checkString(vm: any, args: any, index: number, name: string): string
@@ -337,14 +348,7 @@ end
 function pack.pack(vm: any, args: any): { any }
     local adapter = vm.adapter
     local fmt = checkString(vm, args, 1, "pack")
-    local native = nativeLittle(adapter)
-    local header = {
-        byte = adapter.string.byte,
-        native = native,
-        little = native,
-        maxalign = 1,
-        name = "pack",
-    }
+    local header = createHeader(adapter, "pack")
     local chunks = {}
     local count = 0
     local total = 0
@@ -381,8 +385,9 @@ function pack.pack(vm: any, args: any): { any }
             count += 1
             chunks[count] = integerBytes(adapter, value, size, header.little, false)
         elseif kind == FLOAT then
+            local value = checkNumber(vm, args, argument, "pack")
             count += 1
-            chunks[count] = floatBytes(adapter, checkNumber(vm, args, argument, "pack"), size, header.little, native)
+            chunks[count] = floatBytes(adapter, value, size, header.little, header.native)
         elseif kind == CHAR then
             local value = checkString(vm, args, argument, "pack")
             if #value > size then
@@ -435,14 +440,7 @@ end
 function pack.packsize(vm: any, args: any): { any }
     local adapter = vm.adapter
     local fmt = checkString(vm, args, 1, "packsize")
-    local native = nativeLittle(adapter)
-    local header = {
-        byte = adapter.string.byte,
-        native = native,
-        little = native,
-        maxalign = 1,
-        name = "packsize",
-    }
+    local header = createHeader(adapter, "packsize")
     local total = 0
     local position = 1
     local length = #fmt
@@ -484,13 +482,7 @@ function pack.unpack(vm: any, args: any): { any }
         vm.raiseLibrary(errors.invalidArgument(3, "unpack", "initial position out of string"))
     end
     local native = nativeLittle(adapter)
-    local header = {
-        byte = adapter.string.byte,
-        native = native,
-        little = native,
-        maxalign = 1,
-        name = "unpack",
-    }
+    local header = createHeader(adapter, "unpack")
     local output = { n = 0 }
     local count = 0
     local formatPosition = 1
