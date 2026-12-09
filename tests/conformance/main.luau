@@ -157,7 +157,7 @@ local function runBlob(case: any, level: string, blob: string): any
 end
 
 local function runHost(case: any, level: string, blob: string): any
-    return lib.hostFailure(runChild({ "host", options.upstream, case.file, level, blob }, case.file))
+    return lib.labelHostCrash(runChild({ "host", options.upstream, case.file, level, blob }, case.file))
 end
 
 local function runOracle(case: any): any
@@ -207,15 +207,10 @@ local function conformanceMode()
     for _, case in cases do
         if inList(manifest.hostBlob, case.file) then
             local compile = compiled[case.file]
-            if compile == nil or compile.status ~= "PASS" then
-                local failure = compile or { status = "LOADFAIL", line = "-", message = "blob was not compiled" }
-                emit("H-B", case, "O1", {
-                    status = failure.status,
-                    line = failure.line,
-                    message = "compile: " .. failure.message,
-                    traceback = failure.traceback,
-                    output = failure.output,
-                })
+            if compile.status ~= "PASS" then
+                local failure = table.clone(compile)
+                failure.message = "compile: " .. failure.message
+                emit("H-B", case, "O1", failure)
             else
                 emit("H-B", case, "O1", runHost(case, "O1", blobPath(case.file, "O1")))
             end
