@@ -3,8 +3,22 @@ local process = require("@lune/process")
 local Builder = require("../../src/compiler/builder")
 local Luae = require("../../src")
 local bytecode = require("../../src/bytecode")
+local loader = require("../../src/vm/loader")
+local lune = require("../../src/hosts/lune")
 
 local SOURCE = 'print("hello")'
+
+local function newState(debugLevel: number?): any
+    local adapter = table.clone(lune)
+    adapter.output = { write = function() end }
+    return Luae.createState(adapter, { debugLevel = debugLevel })
+end
+
+local function loadBlob(blob: string): any
+    local module, message = loader.load(blob)
+    assert(module ~= nil, tostring(message))
+    return module
+end
 
 local function hex(moduleChunk: string): string
     return (moduleChunk:gsub(".", function(byte)
@@ -135,3 +149,267 @@ end)
 builderRejects(function()
     builder:endFunction(256)
 end)
+
+-- Types, attributes and const are parsed and erased.
+local typedSource = [==[
+type Point = { x: number, y: number, [string]: any }
+export type Result<T> = { ok: boolean, value: T }
+type Callback<T..., R...> = (T...) -> R...
+type function identityType<T>(value: T): T
+    return value :: any
+end
+@checked
+local function pick<T>(value: T, other: T?): T
+    return if value ~= nil then value else other :: T
+end
+const scale: number = 2
+local point: Point = { x = 1, y = 2 }
+local f = pick<<number>>(4, 9)
+local s = `value {f}` :: string
+local t: { number } = { 1, 2, 3 }
+local i: number = 0
+for index: number = 1, 3 do i += index end
+for key: string, value: number in { a = 1 } do i += value end
+local function checked(a: number, ...: (string, number)): (number, string)
+    return a * scale, "done"
+end
+local n, word = checked(5, "x", 1)
+return f, s, t[2], i, n, word
+]==]
+local typedBlob = assert(Luae.compile(typedSource))
+local typedModule = loadBlob(typedBlob)
+for _, proto in ipairs(typedModule.protos) do
+    assert(proto.typeInfoSize == 0, "a typed chunk carried type info")
+end
+local typedState = newState()
+local typedScript = assert(typedState:loadScript(typedBlob))
+local typedResults = table.pack(typedScript:run())
+assert(typedResults[1] == true, "the typed chunk failed: " .. tostring(typedResults[2]))
+assert(
+    table.concat(
+        { typedResults[2], typedResults[3], typedResults[4], typedResults[5], typedResults[6], typedResults[7] },
+        "|"
+    ) == "4|value 4|2|7|10|done",
+    "the typed chunk produced the wrong results"
+)
+
+local annotatedCode =
+    loadBlob(assert(Luae.compile("local x: number = 1\nlocal y = x :: number\nreturn y"))).protos[1].code
+local plainCode = loadBlob(assert(Luae.compile("local x = 1\nlocal y = x\nreturn y"))).protos[1].code
+assert(#annotatedCode == #plainCode, "type annotations emitted runtime code")
+local erased = loadBlob(assert(Luae.compile("type function f(x: number): number\n    return x + 1\nend\nreturn 1")))
+assert(erased.protos[1].code[1] % 256 == bytecode.OP.PREPVARARGS, "a type function emitted a proto")
+
+local function rejectsConstruct(source: string, name: string)
+    local blob, message = Luae.compile(source)
+    assert(blob == nil, name .. " compiled")
+    assert(message:find(name, 1, true) ~= nil, name .. " was not named in: " .. tostring(message))
+end
+
+rejectsConstruct("export local x = 1", "Export-by-value")
+rejectsConstruct("export function f() end", "Export-by-value")
+rejectsConstruct("@noinline\nlocal function f() end", "@noinline")
+rejectsConstruct("class C\nend", "classes")
+rejectsConstruct("local class C\nend", "classes")
+rejectsConstruct("const class C\nend", "classes")
+rejectsConstruct("if local x = 1 then end", "if local")
+rejectsConstruct("if const x = 1 then end", "if const")
+rejectsConstruct("while local x = 1 do end", "while local")
+rejectsConstruct("while const x = 1 do end", "while const")
+rejectsConstruct("declare function f() end", "Declaration syntax")
+
+-- Debug levels: g0 omits everything, g1 adds lines and names, g2 adds locals and upvalues.
+local debugSource = [[
+local top = 1
+local function outer(a)
+    local b = a + top
+    return function(c) return b + c + top end
+end
+return outer(2)(3)
+]]
+local debugZeroModule = loadBlob(assert(Luae.compile(debugSource, { debugLevel = 0 })))
+for _, proto in ipairs(debugZeroModule.protos) do
+    assert(proto.lines == nil, "g0 emitted line info")
+    assert(proto.debugName == nil, "g0 emitted a debug name")
+    assert(proto.debugLocals == nil and proto.debugUpvalues == nil, "g0 emitted debug tables")
+end
+local debugOneModule = loadBlob(assert(Luae.compile(debugSource, { debugLevel = 1 })))
+for _, proto in ipairs(debugOneModule.protos) do
+    assert(proto.lines ~= nil, "g1 omitted line info")
+    assert(proto.debugLocals == nil and proto.debugUpvalues == nil, "g1 emitted debug tables")
+end
+assert(debugOneModule.protos[2].debugName == "outer", "g1 did not emit the function debug name")
+assert(debugOneModule.protos[1].linedefined == 4, "g1 emitted the wrong defined line")
+assert(debugOneModule.protos[2].linedefined == 2, "g1 emitted the wrong defined line")
+assert(debugOneModule.protos[3].linedefined == 1, "g1 emitted the wrong defined line")
+local debugTwoModule = loadBlob(assert(Luae.compile(debugSource, { debugLevel = 2 })))
+local outerProto = debugTwoModule.protos[2]
+local outerLocals = {}
+for _, entry in ipairs(outerProto.debugLocals or {}) do
+    outerLocals[entry.name] = true
+end
+assert(outerLocals.a and outerLocals.b, "g2 omitted local names")
+assert(debugTwoModule.protos[1].debugUpvalues[1] == "b", "g2 omitted upvalue names")
+local mainLocals = {}
+for _, entry in ipairs(debugTwoModule.protos[3].debugLocals or {}) do
+    mainLocals[entry.name] = true
+end
+assert(mainLocals.top and mainLocals.outer, "g2 omitted main locals")
+for _, proto in ipairs(debugTwoModule.protos) do
+    for _, entry in ipairs(proto.debugLocals or {}) do
+        assert(entry.startpc <= entry.endpc and entry.endpc <= #proto.code, "a debug local range is out of bounds")
+    end
+end
+
+-- A forward jump beyond 16 bits expands through the trampoline and remaps debug pcs.
+do
+    local jumpBuilder = Builder.new()
+    local functionId = jumpBuilder:beginFunction(0, false)
+    jumpBuilder:setFunctionLine(1)
+    jumpBuilder:setDebugLine(1)
+    local jumpLabel = jumpBuilder:emitLabel()
+    jumpBuilder:emitAD(bytecode.OP.JUMP, 0, 0)
+    jumpBuilder:emitABC(bytecode.OP.LOADB, 0, 1, 0)
+    for _ = 1, 40000 do
+        jumpBuilder:emitABC(bytecode.OP.MOVE, 0, 0, 0)
+    end
+    jumpBuilder:patchJump(jumpLabel, jumpBuilder:emitLabel())
+    jumpBuilder:emitABC(bytecode.OP.RETURN, 0, 2, 0)
+    jumpBuilder:addDebugLocal("x", 0, 1, jumpBuilder:emitLabel())
+    jumpBuilder:endFunction(1)
+    local jumpBlob = jumpBuilder:finalize(functionId)
+    local jumpModule = loadBlob(jumpBlob)
+    local jumpProto = jumpModule.protos[1]
+    local trampolines = 0
+    for _, word in ipairs(jumpProto.code) do
+        if word % 256 == bytecode.OP.JUMPX then
+            trampolines += 1
+        end
+    end
+    assert(trampolines == 1, "the long jump did not use a JUMPX trampoline")
+    assert(jumpProto.debugLocals[1].startpc == 3, "the long jump did not remap a debug start")
+    assert(jumpProto.debugLocals[1].endpc == #jumpProto.code, "the long jump did not remap a debug end")
+    local jumpScript = assert(newState():loadScript(jumpBlob))
+    local jumpResults = table.pack(jumpScript:run())
+    assert(jumpResults[1] == true and jumpResults[2] == nil, "the long jump did not run correctly")
+end
+
+-- A backward jump beyond 16 bits also expands and loads.
+do
+    local jumpBuilder = Builder.new()
+    local functionId = jumpBuilder:beginFunction(0, false)
+    jumpBuilder:setFunctionLine(1)
+    jumpBuilder:setDebugLine(1)
+    jumpBuilder:emitABC(bytecode.OP.LOADB, 0, 1, 0)
+    local target = jumpBuilder:emitLabel()
+    for _ = 1, 40000 do
+        jumpBuilder:emitABC(bytecode.OP.MOVE, 0, 0, 0)
+    end
+    local jumpLabel = jumpBuilder:emitLabel()
+    jumpBuilder:emitAD(bytecode.OP.JUMPIFNOT, 0, 0)
+    jumpBuilder:patchJump(jumpLabel, target)
+    jumpBuilder:emitABC(bytecode.OP.RETURN, 0, 2, 0)
+    jumpBuilder:endFunction(1)
+    local jumpBlob = jumpBuilder:finalize(functionId)
+    local backwardModule = loadBlob(jumpBlob)
+    assert(
+        backwardModule.protos[1].code[#backwardModule.protos[1].code] % 256 == bytecode.OP.RETURN,
+        "the backward jump chunk does not end with RETURN"
+    )
+    local jumpScript = assert(newState():loadScript(jumpBlob))
+    local jumpResults = table.pack(jumpScript:run())
+    assert(jumpResults[1] == true and jumpResults[2] == true, "the backward long jump did not run correctly")
+end
+
+-- A jump beyond 24 bits fails compilation instead of producing an unloadable chunk.
+do
+    local jumpBuilder = Builder.new()
+    jumpBuilder:beginFunction(0, false)
+    jumpBuilder:setFunctionLine(1)
+    jumpBuilder:setDebugLine(1)
+    jumpBuilder:emitAD(bytecode.OP.JUMP, 0, 0)
+    for _ = 1, 8388610 do
+        jumpBuilder:emitABC(bytecode.OP.MOVE, 0, 0, 0)
+    end
+    local target = jumpBuilder:emitLabel()
+    local ok, message = pcall(function()
+        jumpBuilder:patchJump(0, target)
+    end)
+    assert(not ok, "a jump beyond 24 bits was accepted")
+    assert(tostring(message):find("Exceeded jump distance", 1, true) ~= nil, "the long jump error is wrong")
+end
+
+-- Exhaustion failures carry the failing source location and never emit a chunk.
+local function exhaustion(name: string, source: string, expectedLine: number, expectedText: string)
+    local blob, message = Luae.compile(source, { debugLevel = 2 })
+    assert(blob == nil, name .. " exhaustion compiled")
+    local prefix = string.format("script:%d: ", expectedLine)
+    assert(message:sub(1, #prefix) == prefix, name .. " error has no location: " .. tostring(message))
+    assert(message:find(expectedText, 1, true) ~= nil, name .. " error is wrong: " .. tostring(message))
+end
+
+local registerArguments = {}
+for index = 1, 255 do
+    registerArguments[index] = "1"
+end
+exhaustion(
+    "register",
+    "local function f() end f(" .. table.concat(registerArguments, ",") .. ")",
+    1,
+    "exceeded limit 255"
+)
+
+local manyLocals = {}
+for index = 1, 201 do
+    manyLocals[index] = "local a" .. index .. " = " .. index
+end
+exhaustion("local debug table", table.concat(manyLocals, "\n"), 201, "exceeded limit 200")
+
+local upvalueOuterLocals = {}
+local innerReads = { "local s = 0" }
+for index = 1, 200 do
+    upvalueOuterLocals[index] = "local a" .. index .. " = " .. index
+    innerReads[#innerReads + 1] = "s += a" .. index
+end
+innerReads[#innerReads + 1] = "s += b1 + b2"
+innerReads[#innerReads + 1] = "return s"
+local upvalueSource = table.concat(upvalueOuterLocals, "\n")
+    .. "\nlocal function mid()\nlocal b1 = 1 local b2 = 2\nlocal function inner()\n"
+    .. table.concat(innerReads, "\n")
+    .. "\nend return inner end return mid"
+exhaustion("upvalue", upvalueSource, 202, "exceeded limit 200")
+
+do
+    local protoBuilder = Builder.new()
+    local ids = {}
+    for index = 1, 32769 do
+        ids[index] = protoBuilder:beginFunction(0, false)
+        protoBuilder:setFunctionLine(1)
+        protoBuilder:emitABC(bytecode.OP.RETURN, 0, 1, 0)
+        protoBuilder:endFunction(1)
+    end
+    protoBuilder:beginFunction(0, false)
+    protoBuilder:setFunctionLine(1)
+    local ok, message
+    for index = 1, 32769 do
+        ok, message = pcall(function()
+            protoBuilder:addChildFunction(ids[index])
+        end)
+        if not ok then
+            break
+        end
+    end
+    assert(not ok, "the proto limit was not enforced")
+    assert(tostring(message):find("child proto count", 1, true) ~= nil, "the proto limit error is wrong")
+end
+
+-- Emitted chunks carry no feedback, type info, inlinable cost or feedback opcodes.
+for _, proto in ipairs(loadBlob(assert(Luae.compile(typedSource))).protos) do
+    assert(proto.typeInfoSize == 0, "a chunk carried type info")
+    assert(proto.feedbackCount == 0, "a chunk carried feedback slots")
+    assert(proto.flags % 16 < 8, "a chunk carried an inlinable cost")
+    for _, word in ipairs(proto.code) do
+        local op = word % 256
+        assert(op ~= bytecode.OP.CALLFB and op ~= bytecode.OP.CMPPROTO, "a chunk carried a feedback opcode")
+    end
+end

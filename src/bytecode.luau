@@ -86,7 +86,7 @@ local DEFINITIONS = {
     DUPCLOSURE = { id = 64 },
     PREPVARARGS = { id = 65, form = "ABC", aux = false, implemented = true },
     LOADKX = { id = 66 },
-    JUMPX = { id = 67 },
+    JUMPX = { id = 67, form = "E", aux = false, implemented = true },
     FASTCALL = { id = 68 },
     COVERAGE = { id = 69 },
     CAPTURE = { id = 70, form = "ABC", aux = false, implemented = true },
@@ -143,6 +143,14 @@ function bytecode.decodeD(word: number): number
         return d - 65536
     end
     return d
+end
+
+function bytecode.decodeE(word: number): number
+    local e = math.floor(word / 256)
+    if e >= 8388608 then
+        return e - 16777216
+    end
+    return e
 end
 
 return bytecode

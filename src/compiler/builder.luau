@@ -3,19 +3,30 @@ local bytecode = require("../bytecode")
 local Builder = {}
 Builder.__index = Builder
 
-local function fail(message: string): never
-    error("luae: " .. message, 0)
+local function fail(message: string, line: number?): never
+    local detail = "luae: " .. message
+    error(
+        setmetatable({ line = line or 1, message = message }, {
+            __tostring = function()
+                return detail
+            end,
+        }),
+        0
+    )
 end
 
-local function checkInteger(value: any, name: string, minimum: number, maximum: number): number
+local function checkInteger(value: any, name: string, minimum: number, maximum: number, line: number?): number
     if type(value) ~= "number" or value % 1 ~= 0 or value < minimum or value > maximum then
-        fail(string.format("%s must be an integer from %d to %d, got %s", name, minimum, maximum, tostring(value)))
+        fail(
+            string.format("%s must be an integer from %d to %d, got %s", name, minimum, maximum, tostring(value)),
+            line
+        )
     end
     return value
 end
 
-local function checkByte(value: any, name: string): number
-    return checkInteger(value, name, 0, 255)
+local function checkByte(value: any, name: string, line: number?): number
+    return checkInteger(value, name, 0, 255, line)
 end
 
 local function writeByte(parts: { string }, value: number)
@@ -126,7 +137,22 @@ local function writeProto(parts: { string }, proto: any)
     else
         writeByte(parts, 0)
     end
-    writeByte(parts, 0)
+    if #proto.debugLocals > 0 or #proto.debugUpvalues > 0 then
+        writeByte(parts, 1)
+        writeVarInt(parts, #proto.debugLocals)
+        for _, debugLocal in ipairs(proto.debugLocals) do
+            writeVarInt(parts, debugLocal.nameId)
+            writeVarInt(parts, debugLocal.startpc)
+            writeVarInt(parts, debugLocal.endpc)
+            writeByte(parts, debugLocal.reg)
+        end
+        writeVarInt(parts, #proto.debugUpvalues)
+        for _, nameId in ipairs(proto.debugUpvalues) do
+            writeVarInt(parts, nameId)
+        end
+    else
+        writeByte(parts, 0)
+    end
     writeVarInt(parts, 0)
 end
 
@@ -137,6 +163,13 @@ function Builder.new()
         strings = {},
         stringIds = {},
     }, Builder)
+end
+
+function Builder:line(): number
+    if self.current ~= nil and self.current.line > 0 then
+        return self.current.line
+    end
+    return 1
 end
 
 function Builder:addString(value: string): number
@@ -174,6 +207,10 @@ function Builder:beginFunction(numparams: number, isVararg: boolean): number
         line = 0,
         linedefined = 0,
         maxstack = 0,
+        jumps = {},
+        hasLongJumps = false,
+        debugLocals = {},
+        debugUpvalues = {},
     }
     self.functions[#self.functions + 1] = proto
     self.current = proto
@@ -183,17 +220,17 @@ end
 function Builder:setFunctionLine(line: number)
     checkInteger(line, "linedefined", 0, 2 ^ 23 - 1)
     if self.current == nil then
-        fail("setFunctionLine called with no open function")
+        fail("setFunctionLine called with no open function", self:line())
     end
     self.current.linedefined = line
 end
 
 function Builder:setDebugFunctionName(name: string)
     if type(name) ~= "string" then
-        fail("debug function name must be a string")
+        fail("debug function name must be a string", self:line())
     end
     if self.current == nil then
-        fail("setDebugFunctionName called with no open function")
+        fail("setDebugFunctionName called with no open function", self:line())
     end
     self.current.debugName = name
 end
@@ -201,48 +238,48 @@ end
 function Builder:setDebugLine(line: number)
     checkInteger(line, "line", 0, 2 ^ 23 - 1)
     if self.current == nil then
-        fail("setDebugLine called with no open function")
+        fail("setDebugLine called with no open function", self:line())
     end
     self.current.line = line
 end
 
 function Builder:push(word: number)
     if self.current == nil then
-        fail("emit called with no open function")
+        fail("emit called with no open function", self:line())
     end
     if #self.current.code >= bytecode.MAX_INSTRUCTION then
-        fail("instruction count exceeds 1000000000")
+        fail("instruction count exceeds 1000000000", self:line())
     end
     self.current.code[#self.current.code + 1] = word
     self.current.lines[#self.current.lines + 1] = self.current.line
 end
 
 function Builder:emitABC(op: number, a: number, b: number, c: number)
-    checkByte(op, "opcode")
-    checkByte(a, "register")
-    checkByte(b, "operand b")
-    checkByte(c, "operand c")
+    checkByte(op, "opcode", self:line())
+    checkByte(a, "register", self:line())
+    checkByte(b, "operand b", self:line())
+    checkByte(c, "operand c", self:line())
     self:push(op + a * 256 + b * 65536 + c * 16777216)
 end
 
 function Builder:emitAD(op: number, a: number, d: number)
-    checkByte(op, "opcode")
-    checkByte(a, "register")
-    checkInteger(d, "operand d", -32768, 32767)
+    checkByte(op, "opcode", self:line())
+    checkByte(a, "register", self:line())
+    checkInteger(d, "operand d", -32768, 32767, self:line())
     self:push(op + a * 256 + (if d < 0 then d + 65536 else d) * 65536)
 end
 
 function Builder:emitAux(value: number)
-    checkInteger(value, "aux", 0, 4294967295)
+    checkInteger(value, "aux", 0, 4294967295, self:line())
     self:push(value)
 end
 
 function Builder:addConstantString(value: string): number
     if type(value) ~= "string" then
-        fail("constant value must be a string")
+        fail("constant value must be a string", self:line())
     end
     if self.current == nil then
-        fail("addConstantString called with no open function")
+        fail("addConstantString called with no open function", self:line())
     end
     local key = "s\0" .. value
     local id = self.current.constantIds[key]
@@ -250,7 +287,7 @@ function Builder:addConstantString(value: string): number
         return id
     end
     if #self.current.constants >= bytecode.MAX_CONSTANT then
-        fail("constant table exceeds 8388608 entries")
+        fail("constant table exceeds 8388608 entries", self:line())
     end
     id = #self.current.constants
     self.current.constantIds[key] = id
@@ -263,10 +300,10 @@ end
 
 function Builder:addConstantNumber(value: number): number
     if type(value) ~= "number" then
-        fail("constant value must be a number")
+        fail("constant value must be a number", self:line())
     end
     if self.current == nil then
-        fail("addConstantNumber called with no open function")
+        fail("addConstantNumber called with no open function", self:line())
     end
     -- Numbers dedupe by raw bits, so 0 and -0 stay distinct.
     local key = "n\0" .. string.pack("<d", value)
@@ -275,7 +312,7 @@ function Builder:addConstantNumber(value: number): number
         return id
     end
     if #self.current.constants >= bytecode.MAX_CONSTANT then
-        fail("constant table exceeds 8388608 entries")
+        fail("constant table exceeds 8388608 entries", self:line())
     end
     id = #self.current.constants
     self.current.constantIds[key] = id
@@ -288,9 +325,19 @@ end
 
 function Builder:emitLabel(): number
     if self.current == nil then
-        fail("emitLabel called with no open function")
+        fail("emitLabel called with no open function", self:line())
     end
     return #self.current.code
+end
+
+local MAX_JUMP_DISTANCE = 2 ^ 23
+local LONG_JUMP_THRESHOLD = 32767 // 3
+
+local function patchD(code: { number }, index: number, d: number)
+    local word = code[index]
+    local op = word % 256
+    local a = math.floor(word / 256) % 256
+    code[index] = op + a * 256 + (if d < 0 then d + 65536 else d) * 65536
 end
 
 -- Labels are word indices, so a jump at label L targeting T has D = T - L - 1.
@@ -300,29 +347,112 @@ function Builder:patchJump(label: number, target: number)
     end
     checkInteger(label, "jump label", 0, #self.current.code - 1)
     checkInteger(target, "jump target", 0, #self.current.code)
-    local d = target - label - 1
-    if d < -32768 or d > 32767 then
-        -- shortcut: oversize functions fail instead of using upstream long-jump trampolines, add them later.
-        fail("jump offset out of range")
+    local offset = target - label - 1
+    if offset >= -32768 and offset <= 32767 then
+        patchD(self.current.code, label + 1, offset)
+    elseif math.abs(offset) < MAX_JUMP_DISTANCE then
+        -- Long jumps are expanded into a trampoline at the end of the function.
+        self.current.hasLongJumps = true
+        self.current.jumps[#self.current.jumps + 1] = { source = label, target = target }
+    else
+        fail("Exceeded jump distance limit; simplify the code to compile", self:line())
     end
-    local word = self.current.code[label + 1]
-    local op = word % 256
-    local a = math.floor(word / 256) % 256
-    self.current.code[label + 1] = op + a * 256 + (if d < 0 then d + 65536 else d) * 65536
+end
+
+function Builder:addDebugLocal(name: string, reg: number, startpc: number, endpc: number)
+    if self.current == nil then
+        fail("addDebugLocal called with no open function", self:line())
+    end
+    self.current.debugLocals[#self.current.debugLocals + 1] = {
+        nameId = self:addString(name),
+        reg = checkByte(reg, "debug local register", self:line()),
+        startpc = startpc,
+        endpc = endpc,
+    }
+end
+
+function Builder:addDebugUpvalue(name: string)
+    if self.current == nil then
+        fail("addDebugUpvalue called with no open function", self:line())
+    end
+    self.current.debugUpvalues[#self.current.debugUpvalues + 1] = self:addString(name)
+end
+
+function Builder:expandJumps()
+    local proto = self.current
+    local code = proto.code
+    local lines = proto.lines
+    local jumps = proto.jumps
+
+    table.sort(jumps, function(left: any, right: any): boolean
+        return left.source < right.source
+    end)
+
+    local remap = table.create(#code + 1)
+    local newCode = {}
+    local newLines = {}
+    local jumpIndex = 1
+    local index = 1
+    while index <= #code do
+        local jump = jumps[jumpIndex]
+        if jump ~= nil and jump.source == index - 1 then
+            local offset = jump.target - jump.source - 1
+            if math.abs(offset) >= LONG_JUMP_THRESHOLD then
+                newCode[#newCode + 1] = bytecode.OP.JUMP + 1 * 65536
+                newCode[#newCode + 1] = bytecode.OP.JUMPX
+                newLines[#newLines + 1] = lines[index]
+                newLines[#newLines + 1] = lines[index]
+            end
+            jumpIndex += 1
+        end
+        remap[index] = #newCode
+        newCode[#newCode + 1] = code[index]
+        newLines[#newLines + 1] = lines[index]
+        index += 1
+    end
+    remap[#code + 1] = #newCode
+
+    for _, jump in ipairs(jumps) do
+        local offset = jump.target - jump.source - 1
+        local source = remap[jump.source + 1]
+        local newOffset = remap[jump.target + 1] - source - 1
+        if math.abs(newOffset) + 1 >= MAX_JUMP_DISTANCE then
+            fail("Exceeded jump distance limit; simplify the code to compile", self:line())
+        elseif math.abs(offset) >= LONG_JUMP_THRESHOLD then
+            newCode[source] = bytecode.OP.JUMPX + ((newOffset + 1) % 16777216) * 256
+            patchD(newCode, source + 1, -2)
+        else
+            patchD(newCode, source + 1, newOffset)
+        end
+    end
+
+    for _, debugLocal in ipairs(proto.debugLocals) do
+        if debugLocal.startpc ~= debugLocal.endpc then
+            debugLocal.endpc = remap[debugLocal.endpc] + 1
+        else
+            debugLocal.endpc = remap[debugLocal.endpc + 1]
+        end
+        debugLocal.startpc = remap[debugLocal.startpc + 1]
+    end
+
+    proto.code = newCode
+    proto.lines = newLines
+    proto.jumps = {}
+    proto.hasLongJumps = false
 end
 
 function Builder:addChildFunction(functionId: number): number
     if self.current == nil then
-        fail("addChildFunction called with no open function")
+        fail("addChildFunction called with no open function", self:line())
     end
-    checkInteger(functionId, "child function id", 0, #self.functions - 1)
+    checkInteger(functionId, "child function id", 0, #self.functions - 1, self:line())
     local existing = self.current.childIndexById[functionId]
     if existing ~= nil then
         return existing
     end
     local index = #self.current.children
     if index >= 32768 then
-        fail("child proto count exceeds 32768")
+        fail("child proto count exceeds 32768", self:line())
     end
     self.current.children[index + 1] = functionId
     self.current.childIndexById[functionId] = index
@@ -333,9 +463,12 @@ function Builder:endFunction(maxstack: number, numupvalues: number?): number
     if self.current == nil then
         fail("endFunction called with no open function")
     end
-    checkInteger(maxstack, "maxstacksize", 1, bytecode.MAX_STACK)
+    checkInteger(maxstack, "maxstacksize", 1, bytecode.MAX_STACK, self:line())
     self.current.maxstack = maxstack
-    self.current.nups = checkByte(numupvalues or 0, "numupvalues")
+    self.current.nups = checkByte(numupvalues or 0, "numupvalues", self:line())
+    if self.current.hasLongJumps then
+        self:expandJumps()
+    end
     self.current.hasLineInfo = #self.current.code > 0
     for _, line in ipairs(self.current.lines) do
         if line <= 0 then

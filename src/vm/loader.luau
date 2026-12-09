@@ -34,7 +34,7 @@ local function validateCode(
         local a = math.floor(word / 256) % 256
         local b = math.floor(word / 65536) % 256
         local c = math.floor(word / 16777216) % 256
-        if op ~= OP.PREPVARARGS and op ~= OP.CAPTURE and a >= maxStack then
+        if op ~= OP.PREPVARARGS and op ~= OP.CAPTURE and op ~= OP.JUMPX and a >= maxStack then
             invalid("register out of range")
         end
         if op == OP.LOADK then
@@ -125,6 +125,11 @@ local function validateCode(
         if op == OP.LOADB then
             if pc + 1 + c > sizeCode then
                 invalid("LOADB skip out of range")
+            end
+        elseif op == OP.JUMPX then
+            local target = pc + 1 + bytecode.decodeE(word)
+            if target < 1 or target > sizeCode then
+                invalid("jump target out of range")
             end
         elseif op >= OP.JUMP and op <= OP.JUMPIFNOT then
             local target = pc + 1 + bytecode.decodeD(word)
@@ -422,9 +427,12 @@ local function parse(blob: string): any
         end
 
         local hasDebugInfo = readByte("debug info flag")
+        local debugLocals = nil
+        local debugUpvalues = nil
         if hasDebugInfo == 1 then
             local localCount = readVarInt("local count")
-            for _ = 1, localCount do
+            debugLocals = table.create(localCount)
+            for index = 1, localCount do
                 local nameId = readVarInt("local name")
                 if not isValidStringId(nameId) then
                     invalid("invalid string id")
@@ -434,17 +442,24 @@ local function parse(blob: string): any
                 if startpc > sizeCode or endpc > sizeCode then
                     invalid("local range out of bounds")
                 end
-                readByte("local register")
+                debugLocals[index] = {
+                    name = strings[nameId],
+                    startpc = startpc,
+                    endpc = endpc,
+                    reg = readByte("local register"),
+                }
             end
             local upvalueCount = readVarInt("upvalue name count")
             if upvalueCount ~= nups then
                 invalid("upvalue name count does not match nups")
             end
-            for _ = 1, upvalueCount do
+            debugUpvalues = table.create(upvalueCount)
+            for index = 1, upvalueCount do
                 local nameId = readVarInt("upvalue name")
                 if not isValidStringId(nameId) then
                     invalid("invalid string id")
                 end
+                debugUpvalues[index] = strings[nameId]
             end
         elseif hasDebugInfo ~= 0 then
             invalid("invalid debug info flag")
@@ -486,6 +501,11 @@ local function parse(blob: string): any
             lines = lines,
             linedefined = linedefined,
             debugName = debugName,
+            debugLocals = debugLocals,
+            debugUpvalues = debugUpvalues,
+            typeInfoSize = typeInfoSize,
+            feedbackCount = feedbackCount,
+            flags = flags,
         }
     end
 
