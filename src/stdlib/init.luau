@@ -64,15 +64,19 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         return record
     end
 
-    local function checkInteger(vm: any, args: any, index: number, name: string): number
+    local function checkNumber(vm: any, args: any, index: number, name: string): number
         if args.n < index then
             vm.raiseLibrary(errors.missingArgumentExpected(index, name, "number"))
         end
-        local value = toInteger(args[index])
+        local value = tonumber(args[index])
         if value == nil then
             vm.raiseLibrary(errors.invalidArgumentType(index, name, "number", vm.typeName(args[index])))
         end
         return value
+    end
+
+    local function checkInteger(vm: any, args: any, index: number, name: string): number
+        return toInteger(checkNumber(vm, args, index, name))
     end
 
     local function optInteger(vm: any, args: any, index: number, name: string, default: number): number
@@ -884,49 +888,39 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         return frames[index]
     end
 
+    local function describe(source: string, line: number, name: string?, nparams: number, vararg: boolean, func: any): any
+        return {
+            source = source,
+            line = line,
+            name = name or "",
+            nparams = nparams,
+            vararg = vararg,
+            func = func,
+        }
+    end
+
     local function describeFrame(frame: any): any
         if frame.kind == "c" then
-            return {
-                source = "[C]",
-                line = -1,
-                name = frame.name or "",
-                nparams = 0,
-                vararg = true,
-                func = frame.closure,
-            }
+            return describe("[C]", -1, frame.name, 0, true, frame.closure)
         end
         local proto = frame.proto
-        return {
-            source = frame.source,
-            line = frame.line,
-            name = frame.name or "",
-            nparams = proto.numParams,
-            vararg = proto.isVararg,
-            func = frame.closure,
-        }
+        return describe(frame.source, frame.line, frame.name, proto.numParams, proto.isVararg, frame.closure)
     end
 
     local function describeFunction(vm: any, value: any): any
         local metadata = vm.closures[value]
         if metadata ~= nil then
             local proto = metadata.proto
-            return {
-                source = metadata.source,
-                line = proto.linedefined,
-                name = proto.debugName or "",
-                nparams = proto.numParams,
-                vararg = proto.isVararg,
-                func = value,
-            }
+            return describe(
+                metadata.source,
+                proto.linedefined,
+                proto.debugName,
+                proto.numParams,
+                proto.isVararg,
+                value
+            )
         end
-        return {
-            source = "[C]",
-            line = -1,
-            name = vm.builtinNames[value] or "",
-            nparams = 0,
-            vararg = true,
-            func = value,
-        }
+        return describe("[C]", -1, vm.builtinNames[value], 0, true, value)
     end
 
     function debugLibrary.info(vm: any, args: any): { any }
@@ -1031,20 +1025,9 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         return { n = 1, [1] = errors.debugTraceback(frames, level, message) }
     end
 
-    local function numberArgument(vm: any, args: any, index: number, name: string): number
-        if args.n < index then
-            vm.raiseLibrary(errors.missingArgumentExpected(index, name, "number"))
-        end
-        local value = tonumber(args[index])
-        if value == nil then
-            vm.raiseLibrary(errors.invalidArgumentType(index, name, "number", vm.typeName(args[index])))
-        end
-        return value
-    end
-
     local function mathFunction(name: string): any
         return function(vm: any, args: any): { any }
-            return { n = 1, [1] = adapter.math[name](numberArgument(vm, args, 1, name)) }
+            return { n = 1, [1] = adapter.math[name](checkNumber(vm, args, 1, name)) }
         end
     end
 
