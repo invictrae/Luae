@@ -6,6 +6,7 @@ local execute = {}
 local OP = bytecode.OP
 local CAPTURE = bytecode.CAPTURE
 local decodeD = bytecode.decodeD
+local decodeE = bytecode.decodeE
 
 local MAX_FRAMES = 20000
 local HARD_FRAMES = MAX_FRAMES + math.floor(MAX_FRAMES / 8)
@@ -1013,6 +1014,8 @@ function runFrames(context: any): any
             registers[a] = result
         elseif op == OP.JUMP or op == OP.JUMPBACK then
             nextPc = pc + 1 + decodeD(word)
+        elseif op == OP.JUMPX then
+            nextPc = pc + 1 + decodeE(word)
         elseif op == OP.JUMPIF then
             if truthy(registers[a]) then
                 nextPc = pc + 1 + decodeD(word)

@@ -319,6 +319,22 @@ function collectFunctions(statement: any, out: { any })
     end
 end
 
+local MAX_LOCALS = 200
+local MAX_UPVALUES = 200
+local MAX_REGISTERS = 255
+
+local function fail(line: number, message: string): never
+    local detail = "luae: " .. message
+    error(
+        setmetatable({ line = line, message = message }, {
+            __tostring = function()
+                return detail
+            end,
+        }),
+        0
+    )
+end
+
 local Codegen = {}
 Codegen.__index = Codegen
 
@@ -326,8 +342,11 @@ function Codegen.new(options: { debugLevel: number }): any
     return setmetatable({
         builder = Builder.new(),
         debugLevel = options.debugLevel,
+        line = 1,
         regTop = 0,
         maxRegTop = 0,
+        activeLocals = 0,
+        debugLocals = {},
         variables = {},
         captured = {},
         loops = {},
@@ -342,6 +361,7 @@ function Codegen:emitLine(node: any)
 end
 
 function Codegen:setLine(line: number)
+    self.line = line
     if self.debugLevel >= 1 then
         self.builder:setDebugLine(line)
     end
@@ -350,13 +370,55 @@ end
 function Codegen:alloc(count: number): number
     local reg = self.regTop
     self.regTop += count
-    if self.regTop > 255 then
-        error("luae: register limit exceeded", 0)
+    if self.regTop > MAX_REGISTERS then
+        fail(
+            self.line,
+            string.format(
+                "Out of registers when trying to allocate %d registers: exceeded limit %d",
+                count,
+                MAX_REGISTERS
+            )
+        )
     end
     if self.regTop > self.maxRegTop then
         self.maxRegTop = self.regTop
     end
     return reg
+end
+
+function Codegen:bindLocal(localVariable: any, reg: number)
+    self.activeLocals += 1
+    if self.activeLocals > MAX_LOCALS then
+        fail(
+            localVariable.line,
+            string.format(
+                "Out of local registers when trying to allocate %s: exceeded limit %d",
+                localVariable.name,
+                MAX_LOCALS
+            )
+        )
+    end
+    self.variables[localVariable] = reg
+    self.debugLocals[#self.debugLocals + 1] = {
+        localVariable = localVariable,
+        reg = reg,
+        startpc = self.builder:emitLabel(),
+    }
+end
+
+function Codegen:releaseLocals(count: number)
+    local endpc = self.builder:emitLabel()
+    for _ = 1, count do
+        local entry = self.debugLocals[#self.debugLocals]
+        if entry == nil then
+            break
+        end
+        self.debugLocals[#self.debugLocals] = nil
+        if self.debugLevel >= 2 then
+            self.builder:addDebugLocal(entry.localVariable.name, entry.reg, entry.startpc, endpc)
+        end
+        self.activeLocals -= 1
+    end
 end
 
 function Codegen:closeLocals(offset: number)
@@ -379,8 +441,15 @@ function Codegen:addUpvalue(localVariable: any): number
         return existing
     end
     local index = #self.upvalueList
-    if index >= 255 then
-        error("luae: out of upvalue registers", 0)
+    if index >= MAX_UPVALUES then
+        fail(
+            localVariable.line,
+            string.format(
+                "Out of upvalue registers when trying to allocate %s: exceeded limit %d",
+                localVariable.name,
+                MAX_UPVALUES
+            )
+        )
     end
     self.upvalueList[index + 1] = localVariable
     self.upvalues[localVariable] = index
@@ -389,10 +458,12 @@ end
 
 function Codegen:compileBlock(body: { any })
     local mark = self.regTop
+    local localMark = self.activeLocals
     for _, statement in ipairs(body) do
         self:compileStat(statement)
     end
     self:closeLocals(mark)
+    self:releaseLocals(self.activeLocals - localMark)
     self.regTop = mark
 end
 
@@ -494,7 +565,7 @@ end
 function Codegen:compileExprFunction(node: any, target: number)
     local info = self.functionInfo[node]
     if info == nil then
-        error("luae: function was not collected", 0)
+        fail(self.line, "function was not collected")
     end
     local child = self.builder:addChildFunction(info.protoId)
     self.builder:emitAD(OP.NEWCLOSURE, target, child)
@@ -834,7 +905,7 @@ function Codegen:compileExpr(node: any, target: number)
     elseif kind == "Call" then
         self:compileCall(node, target, 1, false)
     else
-        error("luae: unsupported expression " .. tostring(kind), 0)
+        fail(self.line, "unsupported expression " .. tostring(kind))
     end
 end
 
@@ -923,7 +994,7 @@ function Codegen:compileLValue(node: any): any
         self:compileExpr(node.key, key)
         return { kind = "index", base = base, index = key, line = node.key.line }
     end
-    error("luae: unsupported assignment target " .. tostring(node.kind), 0)
+    fail(self.line, "unsupported assignment target " .. tostring(node.kind))
 end
 
 function Codegen:readValue(lvalue: any, target: number)
@@ -1010,11 +1081,11 @@ function Codegen:compileStat(node: any)
         local regs = self:alloc(count)
         self:compileExprList(regs, count, node.values)
         for index, localVariable in ipairs(node.vars) do
-            self.variables[localVariable] = regs + index - 1
+            self:bindLocal(localVariable, regs + index - 1)
         end
     elseif kind == "LocalFunction" then
         local reg = self:alloc(1)
-        self.variables[node.localVar] = reg
+        self:bindLocal(node.localVar, reg)
         self:compileExpr(node.func, reg)
     elseif kind == "FunctionStat" then
         local mark = self.regTop
@@ -1122,6 +1193,7 @@ function Codegen:compileStat(node: any)
         }
         self.loops[#self.loops + 1] = loop
         local mark = self.regTop
+        local localMark = self.activeLocals
         local loopLabel = builder:emitLabel()
         for _, statement in ipairs(node.body) do
             self:compileStat(statement)
@@ -1145,6 +1217,7 @@ function Codegen:compileStat(node: any)
         for _, jump in ipairs(loop.continueJumps) do
             builder:patchJump(jump, continueLabel)
         end
+        self:releaseLocals(self.activeLocals - localMark)
         self.loops[#self.loops] = nil
     elseif kind == "For" then
         local loop = {
@@ -1155,6 +1228,7 @@ function Codegen:compileStat(node: any)
         }
         self.loops[#self.loops + 1] = loop
         local mark = self.regTop
+        local localMark = self.activeLocals
         local regs = self:alloc(3)
         self:compileExpr(node.from, regs + 2)
         self:compileExpr(node.to, regs)
@@ -1168,7 +1242,7 @@ function Codegen:compileStat(node: any)
         local loopLabel = builder:emitLabel()
         local variableReg = self:alloc(1)
         builder:emitABC(OP.MOVE, variableReg, regs + 2, 0)
-        self.variables[node.var] = variableReg
+        self:bindLocal(node.var, variableReg)
         self:compileBlock(node.body)
         self:closeLocals(loop.localOffset)
         local continueLabel = builder:emitLabel()
@@ -1183,6 +1257,7 @@ function Codegen:compileStat(node: any)
         for _, jump in ipairs(loop.continueJumps) do
             builder:patchJump(jump, continueLabel)
         end
+        self:releaseLocals(self.activeLocals - localMark)
         self.regTop = mark
         self.loops[#self.loops] = nil
     elseif kind == "ForIn" then
@@ -1194,11 +1269,12 @@ function Codegen:compileStat(node: any)
         }
         self.loops[#self.loops + 1] = loop
         local mark = self.regTop
+        local localMark = self.activeLocals
         local regs = self:alloc(3)
         self:compileExprList(regs, 3, node.values)
         self:alloc(math.max(#node.vars, 2))
         for index, localVariable in ipairs(node.vars) do
-            self.variables[localVariable] = regs + 3 + index - 1
+            self:bindLocal(localVariable, regs + 3 + index - 1)
         end
         local prepLabel = builder:emitLabel()
         builder:emitAD(OP.FORGPREP, regs, 0)
@@ -1218,6 +1294,7 @@ function Codegen:compileStat(node: any)
         for _, jump in ipairs(loop.continueJumps) do
             builder:patchJump(jump, continueLabel)
         end
+        self:releaseLocals(self.activeLocals - localMark)
         self.regTop = mark
         self.loops[#self.loops] = nil
     elseif kind == "Break" then
@@ -1254,14 +1331,17 @@ function Codegen:compileStat(node: any)
         end
         self.regTop = mark
     else
-        error("luae: unsupported statement " .. tostring(kind), 0)
+        fail(self.line, "unsupported statement " .. tostring(kind))
     end
 end
 
 function Codegen:saveState(): any
     return {
+        line = self.line,
         regTop = self.regTop,
         maxRegTop = self.maxRegTop,
+        activeLocals = self.activeLocals,
+        debugLocals = self.debugLocals,
         variables = self.variables,
         captured = self.captured,
         loops = self.loops,
@@ -1271,8 +1351,11 @@ function Codegen:saveState(): any
 end
 
 function Codegen:restoreState(state: any)
+    self.line = state.line
     self.regTop = state.regTop
     self.maxRegTop = state.maxRegTop
+    self.activeLocals = state.activeLocals
+    self.debugLocals = state.debugLocals
     self.variables = state.variables
     self.captured = state.captured
     self.loops = state.loops
@@ -1283,6 +1366,8 @@ end
 function Codegen:resetFunctionState()
     self.regTop = 0
     self.maxRegTop = 0
+    self.activeLocals = 0
+    self.debugLocals = {}
     self.variables = {}
     self.captured = {}
     self.loops = {}
@@ -1305,7 +1390,7 @@ function Codegen:compileFunction(node: any)
     if #node.params > 0 then
         local args = self:alloc(#node.params)
         for index, localVariable in ipairs(node.params) do
-            self.variables[localVariable] = args + index - 1
+            self:bindLocal(localVariable, args + index - 1)
         end
     end
     for _, statement in ipairs(node.body) do
@@ -1314,7 +1399,13 @@ function Codegen:compileFunction(node: any)
     self:closeLocals(0)
     self:emitLine(node)
     self.builder:emitABC(OP.RETURN, 0, 1, 0)
+    self:releaseLocals(self.activeLocals)
     local upvalues = self.upvalueList
+    if self.debugLevel >= 2 then
+        for _, localVariable in ipairs(upvalues) do
+            self.builder:addDebugUpvalue(localVariable.name)
+        end
+    end
     self.builder:endFunction(math.max(self.maxRegTop, 1), #upvalues)
     self:restoreState(saved)
     self.functionInfo[node] = {
@@ -1345,6 +1436,7 @@ function Codegen:compileChunk(tree: any): string
     self:closeLocals(0)
     self:emitLine(tree)
     builder:emitABC(OP.RETURN, 0, 1, 0)
+    self:releaseLocals(self.activeLocals)
     builder:endFunction(math.max(self.maxRegTop, 1), 0)
     self:restoreState(saved)
     return builder:finalize(main)
