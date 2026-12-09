@@ -210,6 +210,17 @@ function errors.assertionFailed(): string
     return "assertion failed!"
 end
 
+local function frameText(frame: any): string
+    local text = frame.source
+    if frame.line > 0 then
+        text ..= ":" .. frame.line
+    end
+    if frame.name ~= nil and frame.name ~= "" then
+        text ..= " function " .. frame.name
+    end
+    return text
+end
+
 function errors.hostTraceback(frames: { any }): string
     local parts = {}
     local size = 0
@@ -233,14 +244,7 @@ function errors.hostTraceback(frames: { any }): string
     local printed = 0
     while index >= 1 do
         local frame = frames[index]
-        local text = frame.source
-        if frame.line > 0 then
-            text ..= ":" .. frame.line
-        end
-        if frame.name ~= nil and frame.name ~= "" then
-            text ..= " function " .. frame.name
-        end
-        if not append(text .. "\n") then
+        if not append(frameText(frame) .. "\n") then
             break
         end
         printed += 1
@@ -266,14 +270,7 @@ function errors.debugTraceback(frames: { any }, level: number, message: string?)
     while index >= 1 do
         local frame = frames[index]
         if frame.kind ~= "c" then
-            local text = frame.source
-            if frame.line > 0 then
-                text ..= ":" .. frame.line
-            end
-            if frame.name ~= nil and frame.name ~= "" then
-                text ..= " function " .. frame.name
-            end
-            parts[#parts + 1] = text .. "\n"
+            parts[#parts + 1] = frameText(frame) .. "\n"
         end
         index -= 1
     end
