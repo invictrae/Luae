@@ -1,7 +1,6 @@
 local stdio = require("@lune/stdio")
 
--- Fields newer than selene's Luau definitions are read through indexed access.
-local hostBuffer: any = buffer
+-- selene's Luau definitions predate host vector members.
 local hostVector: any = vector
 
 return {
@@ -110,8 +109,6 @@ return {
         writeu8 = buffer.writeu8,
         writeu16 = buffer.writeu16,
         writeu32 = buffer.writeu32,
-        readbits = hostBuffer.readbits,
-        writebits = hostBuffer.writebits,
     },
     vector = {
         create = vector.create,

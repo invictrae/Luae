@@ -84,8 +84,6 @@ local REQUIRED = {
             "writeu8",
             "writeu16",
             "writeu32",
-            "readbits",
-            "writebits",
         },
     },
     {
