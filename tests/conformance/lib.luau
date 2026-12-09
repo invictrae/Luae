@@ -83,7 +83,7 @@ local function addFiles(target: { [string]: boolean }, list: { any }, field: str
     end
 end
 
--- The pinned loader smoke; a case leaves it only through a recorded host blob exclusion.
+-- The pinned loader smoke. A case leaves it only through a recorded host blob exclusion.
 local hostBlobPinned = {
     "assert.luau",
     "attrib.luau",
@@ -404,7 +404,7 @@ function lib.parseChild(result: any): any
     return { status = "FAIL", line = "-", message = message, output = result.stderr, crash = true }
 end
 
-function lib.hostFailure(result: any): any
+function lib.labelHostCrash(result: any): any
     if result.crash then
         result.message = "host crash: " .. result.message
     end

@@ -32,11 +32,11 @@ assert(crashed.crash == true, "a crash was not tagged as one")
 assert(parsed.crash ~= true, "a loader record was tagged as a crash")
 assert(timedOut.crash ~= true, "a timeout was tagged as a crash")
 
-local annotated = lib.hostFailure({ status = "FAIL", line = "-", message = "boom", crash = true })
+local annotated = lib.labelHostCrash({ status = "FAIL", line = "-", message = "boom", crash = true })
 assert(annotated.message == "host crash: boom", "a host crash was not labelled")
-local language = lib.hostFailure({ status = "FAIL", line = "8", message = "bad", traceback = "-" })
+local language = lib.labelHostCrash({ status = "FAIL", line = "8", message = "bad", traceback = "-" })
 assert(language.message == "bad", "a language failure was labelled as a host crash")
-local rejection = lib.hostFailure({ status = "LOADFAIL", line = "-", message = "Unexpected character '.'" })
+local rejection = lib.labelHostCrash({ status = "LOADFAIL", line = "-", message = "Unexpected character '.'" })
 assert(rejection.status == "LOADFAIL", "a loader rejection stopped being a LOADFAIL")
 
 local function hostManifest(hostBlob: { string }, hostBlobExcluded: { any }): any
@@ -83,6 +83,30 @@ table.insert(duplicated, "assert.luau")
 assert(
     #lib.hostBlobProblems(hostManifest(duplicated, manifest.hostBlobExcluded)) == 1,
     "a duplicate host blob case was accepted"
+)
+
+local duplicateExclusion = table.clone(manifest.hostBlobExcluded)
+table.insert(duplicateExclusion, { file = "coroutine.luau", reason = "duplicate" })
+problems = lib.hostBlobProblems(hostManifest(manifest.hostBlob, duplicateExclusion))
+assert(
+    #problems == 1 and string.find(problems[1], "appears twice", 1, true) ~= nil,
+    "a duplicate host blob exclusion was accepted"
+)
+
+local overlap = table.clone(manifest.hostBlobExcluded)
+table.insert(overlap, { file = "assert.luau", reason = "overlaps the allowlist" })
+problems = lib.hostBlobProblems(hostManifest(manifest.hostBlob, overlap))
+assert(
+    #problems == 1 and string.find(problems[1], "both allowlisted and excluded", 1, true) ~= nil,
+    "a case in both host blob lists was accepted"
+)
+
+local missing = table.clone(manifest.hostBlobExcluded)
+table.insert(missing, { file = "apicalls.luau", reason = "not an included case" })
+problems = lib.hostBlobProblems(hostManifest(manifest.hostBlob, missing))
+assert(
+    #problems == 1 and string.find(problems[1], "but not included", 1, true) ~= nil,
+    "a host blob exclusion outside the included set was accepted"
 )
 
 local source = "one\ntwo\nthree\nfour\n"
