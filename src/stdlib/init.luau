@@ -925,41 +925,47 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
 
     function debugLibrary.info(vm: any, args: any): { any }
         local offset = 0
-        local info
+        local level = nil
+        local value = nil
         if type(args[1]) == "thread" then
             offset = 1
-            local level = toInteger(args[2])
+            level = toInteger(args[2])
             if level == nil then
                 vm.raiseLibrary(errors.invalidArgument(2, "info", "function or level expected"))
             end
             if level < 0 then
                 vm.raiseLibrary(errors.invalidArgument(2, "info", "level can't be negative"))
             end
-            local record = state.threads[args[1]]
-            local frame = if record ~= nil then frameAt(record.context.frames, level) else nil
-            if frame == nil then
-                return { n = 0 }
-            end
-            info = describeFrame(frame)
         else
-            local level = toInteger(args[1])
+            level = toInteger(args[1])
             if level ~= nil then
                 if level < 0 then
                     vm.raiseLibrary(errors.invalidArgument(1, "info", "level can't be negative"))
                 end
-                local frame = frameAt(vm.frames, level)
-                if frame == nil then
-                    return { n = 0 }
-                end
-                info = describeFrame(frame)
             elseif type(args[1]) == "function" then
-                info = describeFunction(vm, args[1])
+                value = args[1]
             else
                 vm.raiseLibrary(errors.invalidArgument(1, "info", "function or level expected"))
             end
         end
 
         local options = checkString(vm, args, offset + 2, "info")
+        local info
+        if value ~= nil then
+            info = describeFunction(vm, value)
+        else
+            local frames = vm.frames
+            if offset == 1 then
+                local record = state.threads[args[1]]
+                frames = if record ~= nil then record.context.frames else {}
+            end
+            local frame = frameAt(frames, level)
+            if frame == nil then
+                return { n = 0 }
+            end
+            info = describeFrame(frame)
+        end
+
         local results = { n = 0 }
         local seen = {}
         for index = 1, #options do

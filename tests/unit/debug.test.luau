@@ -131,6 +131,22 @@ return debug.traceback(co), debug.info(co, 0, "l"), debug.info(co, 0, "f") == ha
     "errored thread"
 )
 
+-- closing a dead thread resets its frames
+expectResults(
+    [[
+local function halp()
+    error("boom")
+end
+local co = coroutine.create(halp)
+local ok = coroutine.resume(co)
+local before = debug.traceback(co)
+local closed, value = coroutine.close(co)
+return ok, #before > 0, closed, value ~= nil, debug.traceback(co), select("#", debug.info(co, 0, "l"))
+]],
+    { false, true, false, true, "", 0 },
+    "close resets a dead thread"
+)
+
 -- argument errors match upstream wording and numbering, with the thread shifting indexes
 expectResults(
     [[
@@ -144,6 +160,8 @@ return select(2, pcall(debug.info)),
     select(2, pcall(debug.info, 1, "?")),
     select(2, pcall(debug.info, 1, "nn")),
     select(2, pcall(debug.info, function() end, "u")),
+    select(2, pcall(debug.info, 999)),
+    select(2, pcall(debug.info, 999, true)),
     select(2, pcall(debug.traceback, nil, -1)),
     select(2, pcall(debug.traceback, co, nil, -1))
 ]],
@@ -156,6 +174,8 @@ return select(2, pcall(debug.info)),
         "invalid argument #2 to 'info' (invalid option)",
         "invalid argument #2 to 'info' (duplicate option)",
         "invalid argument #2 to 'info' (invalid option)",
+        "missing argument #2 to 'info' (string expected)",
+        "invalid argument #2 to 'info' (string expected, got boolean)",
         "invalid argument #2 to 'traceback' (level can't be negative)",
         "invalid argument #3 to 'traceback' (level can't be negative)",
     },

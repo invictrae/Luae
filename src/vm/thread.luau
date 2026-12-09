@@ -211,6 +211,7 @@ function operations.close(context: any, record: any): { any }
     if record.state == "dead" then
         local errored = record.errored
         local value = record.error
+        execute.unwind(record.context, 0)
         record.errored = false
         record.error = nil
         if errored then
