@@ -169,6 +169,14 @@ expectOutput(
 )
 
 expectOutput(
+    "print(pcall(string.find, string.rep('a', 400), string.rep('a*', 300) .. 'b'))\n"
+        .. "print(pcall(string.find, string.rep('a', 40), string.rep('(', 33) .. 'a' .. string.rep(')', 33)))\n"
+        .. "print(string.find(string.rep('a', 100), string.rep('a*', 100) .. 'a'))\n",
+    "false\tpattern too complex\nfalse\ttoo many captures\n1\t100\n",
+    "pattern limits"
+)
+
+expectOutput(
     "local co = coroutine.create(function()\n"
         .. "  print(pcall(function()\n"
         .. "    return string.gsub('a', 'a', function(c) coroutine.yield() return c end)\n"
