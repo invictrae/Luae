@@ -1041,6 +1041,7 @@ function invokeClosure(context: any, metadata: any, args: any): ...any
 end
 
 execute.createContext = createContext
+execute.makeClosure = makeClosure
 execute.pushFrame = pushFrame
 execute.runFrames = runFrames
 execute.invokeValue = invokeHostValue
