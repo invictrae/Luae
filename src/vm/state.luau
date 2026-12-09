@@ -5,6 +5,7 @@ local errors = require("../errors")
 local execute = require("./execute")
 local loader = require("./loader")
 local meta = require("./meta")
+local registry = require("../stdlib/registry")
 local sandbox = require("../sandbox")
 local scriptModule = require("./script")
 local thread = require("./thread")
@@ -76,12 +77,30 @@ function state.createState(adapterRecord: any, options: any): any
         current = nil,
     }
     vm.coroutine = thread.install()
+    local root, auxiliary = sandbox.createRoot(vm)
+    collectBuiltinNames(root, vm.builtinNames, { [root] = true })
+    for _, entry in auxiliary do
+        vm.builtinNames[entry.value] = entry.name
+    end
+    vm.fastcalls = {}
+    for _, entry in ipairs(registry.entries) do
+        if entry.fast then
+            local owner = root
+            if entry.owner ~= nil then
+                owner = root[entry.owner]
+            end
+            if type(owner) == "table" and type(owner[entry.method]) == "function" then
+                vm.fastcalls[entry.id] = owner[entry.method]
+            end
+        end
+    end
+    vm.fastpcalls = { [0] = root.pcall, [1] = root.xpcall }
     local function loadSource(source: any, shortSource: string): (any?, string?)
         local blob, message = compiler.compile(source, settings.compileOptions, shortSource)
         if blob == nil then
             return nil, message
         end
-        return loader.load(blob)
+        return loader.load(blob, root)
     end
     -- loadstring compiles with the state defaults and runs the chunk on the calling thread.
     vm.loadString = function(context: any, source: string, chunkName: string?): (any?, string?)
@@ -93,11 +112,6 @@ function state.createState(adapterRecord: any, options: any): any
         end
         local proto = module.protos[module.main + 1]
         return execute.makeClosure(context, proto, {}, shortSource, context.environment)
-    end
-    local root, auxiliary = sandbox.createRoot(vm)
-    collectBuiltinNames(root, vm.builtinNames, { [root] = true })
-    for _, entry in auxiliary do
-        vm.builtinNames[entry.value] = entry.name
     end
     local stringMetatable = { __index = root.string }
     local vectorMetatable = {}
@@ -137,7 +151,7 @@ function state.createState(adapterRecord: any, options: any): any
         local scriptSettings = validateScriptOptions(scriptOptions)
         local environment = prepareEnvironment(scriptSettings)
         local chunkName = scriptSettings.chunkName or "=script"
-        local module, message = loader.load(blob)
+        local module, message = loader.load(blob, root)
         if module == nil then
             return nil, message
         end
