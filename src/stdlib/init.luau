@@ -369,16 +369,6 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         return { n = 1, [1] = vm.mirror:newProxy(flag == true) }
     end
 
-    local function frameEnvironment(context: any, frame: any): any
-        if frame.kind == "lua" then
-            local metadata = context.closures[frame.closure]
-            if metadata ~= nil and metadata.environment ~= nil then
-                return metadata.environment
-            end
-        end
-        return context.environment
-    end
-
     local function frameAtLevel(context: any, level: number, name: string): any
         local frame = context.frames[#context.frames - level]
         if frame == nil then
@@ -404,7 +394,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
                     context.raiseLibrary(errors.invalidArgument(1, "getfenv", "level must be non-negative"))
                 end
             end
-            environment = frameEnvironment(context, frameAtLevel(context, level, "getfenv"))
+            environment = context.frameEnvironment(frameAtLevel(context, level, "getfenv"))
         end
         environments.markUnsafe(environment)
         return { n = 1, [1] = environment }
