@@ -126,6 +126,9 @@ expectOutput(
         .. "print(pcall(string.format, '%d', 'x'))\n"
         .. "print(pcall(string.format, '%q', true))\n"
         .. "print(pcall(string.format, '%*'))\n"
+        .. "print(pcall(string.format, '%', 1))\n"
+        .. "print(pcall(string.format, '%5', 1))\n"
+        .. "print(pcall(string.format, '%\\0d', 1))\n"
         .. "print(pcall(string.format))",
     "false\tinvalid option '%?' to 'format'\n"
         .. "false\tinvalid format (repeated flags)\n"
@@ -135,6 +138,9 @@ expectOutput(
         .. "false\tinvalid argument #2 to 'format' (number expected, got string)\n"
         .. "false\tinvalid argument #2 to 'format' (string expected, got boolean)\n"
         .. "false\tmissing argument #2\n"
+        .. "false\tinvalid option '%\n"
+        .. "false\tinvalid option '%\n"
+        .. "false\tinvalid option '%\n"
         .. "false\tmissing argument #1 to 'format' (string expected)\n",
     "string.format errors"
 )

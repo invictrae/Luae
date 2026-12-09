@@ -506,7 +506,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
                 if argument > args.n then
                     vm.raiseLibrary(errors.missingArgument(argument))
                 end
-                vm.raiseLibrary("invalid option '%\0' to 'format'")
+                vm.raiseLibrary("invalid option '%")
             end
             local indicator = formatText:sub(position, position)
             if indicator == "%" then
@@ -550,7 +550,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
                         end
                     end
                     if position > length then
-                        vm.raiseLibrary("invalid option '%\0' to 'format'")
+                        vm.raiseLibrary("invalid option '%")
                     end
                     indicator = formatText:sub(position, position)
                     if indicator == "*" then
@@ -573,6 +573,9 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
                     elseif indicator == "q" or indicator == "s" then
                         checkFormatString(vm, args, argument)
                     else
+                        if indicator == "\0" then
+                            vm.raiseLibrary("invalid option '%")
+                        end
                         vm.raiseLibrary(string.format("invalid option '%%%s' to 'format'", indicator))
                     end
                     output[#output + 1] = formatText:sub(percent, position)
