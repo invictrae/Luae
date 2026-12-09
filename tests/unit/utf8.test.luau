@@ -102,6 +102,14 @@ expectOutput(
     "codes and patterns"
 )
 
+expectOutput(
+    "local iterator = utf8.codes('abc')\n"
+        .. "print(iterator('abc', 2147483647.9) == nil)\n"
+        .. "print(pcall(utf8.codepoint, 'abc', 2147483647.9))\n",
+    "true\nfalse\tinvalid argument #3 to 'codepoint' (out of range)\n",
+    "fractional positions truncate before the range check"
+)
+
 expectError("utf8.len('abc', 0)", "case:1: invalid argument #2 to 'len' (initial position out of string)")
 expectError("utf8.len('abc', 1, 4)", "case:1: invalid argument #3 to 'len' (final position out of string)")
 expectError("utf8.codepoint('abc', 0)", "case:1: invalid argument #2 to 'codepoint' (out of range)")

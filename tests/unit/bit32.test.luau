@@ -106,6 +106,13 @@ expectOutput(
     "counts, byteswap and string coercion"
 )
 
+expectOutput(
+    "print(bit32.lrotate(1, 2147483647.9), bit32.lrotate(1, 2147483647))\n"
+        .. "print(pcall(bit32.extract, 0, 0, 2147483647.9))\n",
+    "2147483648\t2147483648\nfalse\ttrying to access non-existent bits\n",
+    "fractional shift counts truncate before the range check"
+)
+
 expectError("bit32.band({})", "case:1: invalid argument #1 to 'band' (number expected, got table)")
 expectError("bit32.bnot('a')", "case:1: invalid argument #1 to 'bnot' (number expected, got string)")
 expectError("bit32.lshift(45)", "case:1: missing argument #2 to 'lshift' (number expected)")

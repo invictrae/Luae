@@ -134,6 +134,16 @@ expectOutput(
     "mixed random calls"
 )
 
+expectOutput(
+    "math.randomseed(2147483647.9)\n"
+        .. "print(math.random())\n"
+        .. "math.randomseed(2147483647)\n"
+        .. "print(math.random())\n"
+        .. "print(math.ldexp(1, 2147483647.9), math.random(2147483647.9) >= 1)\n",
+    "0.6803952727960796\n0.6803952727960796\ninf\ttrue\n",
+    "fractional integer arguments truncate before the range check"
+)
+
 do
     local first, firstLines = capture()
     local second, secondLines = capture()
