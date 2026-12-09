@@ -28,6 +28,9 @@ assert(timedOut.status == "TIMEOUT", "a killed child was not classified as TIMEO
 
 local crashed = lib.parseChild({ ok = false, code = 1, stdout = "", stderr = "boom\n" })
 assert(crashed.status == "FAIL" and crashed.message == "boom", "a crash did not report its first error line")
+assert(crashed.crash == true, "a crash was not tagged as one")
+assert(parsed.crash ~= true, "a loader record was tagged as a crash")
+assert(timedOut.crash ~= true, "a timeout was tagged as a crash")
 
 local source = "one\ntwo\nthree\nfour\n"
 local blanked, counts = lib.blank(source, { { from = 2, to = 3 } })

@@ -279,13 +279,8 @@ elseif mode == "host" then
     if type(chunk) ~= "function" then
         fail("LOADFAIL", "loader returned " .. typeof(chunk), nil)
     end
-    local results = table.pack(chunk())
-    if results.n ~= 1 or results[1] ~= "OK" then
-        fail("FAIL", string.format('chunk returned %d value(s), expected "OK"', results.n), nil)
-    end
-    flushCapture()
-    print("PASS")
-    process.exit(0)
+    local results = table.pack(pcall(chunk))
+    finish(results, "=" .. file)
 else
     print("FAIL\t-\tunknown child mode " .. tostring(mode))
     process.exit(0)
