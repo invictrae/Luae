@@ -1,5 +1,9 @@
 local stdio = require("@lune/stdio")
 
+-- Fields newer than selene's Luau definitions are read through indexed access.
+local hostBuffer: any = buffer
+local hostVector: any = vector
+
 return {
     raw = {
         get = rawget,
@@ -106,6 +110,8 @@ return {
         writeu8 = buffer.writeu8,
         writeu16 = buffer.writeu16,
         writeu32 = buffer.writeu32,
+        readbits = hostBuffer.readbits,
+        writebits = hostBuffer.writebits,
     },
     vector = {
         create = vector.create,
@@ -123,6 +129,33 @@ return {
         min = vector.min,
         zero = vector.zero,
         one = vector.one,
+        lerp = hostVector.lerp,
+        component = function(value: any, axis: string): number
+            if axis == "x" then
+                return value.x
+            elseif axis == "y" then
+                return value.y
+            end
+            return value.z
+        end,
+        add = function(left: any, right: any): any
+            return left + right
+        end,
+        sub = function(left: any, right: any): any
+            return left - right
+        end,
+        mul = function(left: any, right: any): any
+            return left * right
+        end,
+        div = function(left: any, right: any): any
+            return left / right
+        end,
+        idiv = function(left: any, right: any): any
+            return left // right
+        end,
+        unm = function(value: any): any
+            return -value
+        end,
     },
     gc = {
         count = function(): number
