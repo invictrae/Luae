@@ -32,6 +32,19 @@ function compiler.validateOptions(options: any): { optimizationLevel: number, de
     }
 end
 
+local function headerLevel(comments: { any }, fallback: number): number
+    local level = fallback
+    for _, comment in ipairs(comments) do
+        if comment.header and comment.content:sub(1, 9) == "optimize " then
+            local text = comment.content:sub(10)
+            local digits = text:match("^%s*[+-]?%d+")
+            local value = if digits ~= nil then tonumber(digits) or 0 else 0
+            level = math.max(0, math.min(2, value))
+        end
+    end
+    return level
+end
+
 local function withLocation(shortSource: string, line: number, message: string): string
     return string.format("%s:%d: %s", shortSource, line, message)
 end
@@ -46,7 +59,7 @@ function compiler.compile(source: any, options: any, shortSource: any): (string?
     local name = shortSource or "script"
     local settings = compiler.validateOptions(options)
 
-    local lexed, tokens, lexError = pcall(lexer.lex, source)
+    local lexed, tokens, lexError, hotComments = pcall(lexer.lex, source)
     if not lexed then
         if type(tokens) == "table" and tokens.line ~= nil then
             return nil, withLocation(name, tokens.line, tokens.message)
@@ -56,6 +69,9 @@ function compiler.compile(source: any, options: any, shortSource: any): (string?
     if tokens == nil then
         return nil, withLocation(name, lexError.line, lexError.message)
     end
+
+    local settings = compiler.validateOptions(options)
+    settings.optimizationLevel = headerLevel(hotComments or {}, settings.optimizationLevel)
 
     local parsed, tree = pcall(parser.parse, tokens)
     if not parsed then
