@@ -85,12 +85,22 @@ assert(countOps("return pcall(print)", "FASTPCALL", { optimizationLevel = 0 }) =
 
 -- Imports cover bare globals and up to three names, and never a global written anywhere in the chunk.
 assert(countOps("return print", "GETIMPORT") == 1, "an unwritten global was not imported")
-assert(countOps("return math.pi", "GETIMPORT") == 1, "an unwritten index chain was not imported")
-assert(countOps("return math.huge.pi", "GETIMPORT") == 1, "a three-name chain was not imported")
+do
+    local instruction = findOp("return math.pi", "GETIMPORT")
+    assert(instruction ~= nil and math.floor(instruction.aux / 2 ^ 30) == 2, "an index chain was not imported")
+end
+do
+    local instruction = findOp("return math.huge.pi", "GETIMPORT")
+    assert(instruction ~= nil and math.floor(instruction.aux / 2 ^ 30) == 3, "a three-name chain was not imported")
+end
 assert(countOps("math = {}\nreturn math.pi", "GETIMPORT") == 0, "a written global was imported")
 assert(countOps("local function f() math = {} end\nreturn math.pi", "GETIMPORT") == 0, "a nested write was ignored")
-assert(countOps("_G.foo = 1\nreturn _G.foo", "GETIMPORT") == 0, "a chain rooted at _G was imported")
-assert(countOps("return _G", "GETIMPORT") == 1, "bare _G was not imported")
+do
+    assert(countOps("_G.foo = 1\nreturn _G.foo", "GETIMPORT") == 0, "a chain rooted at _G was imported")
+    assert(countOps("_G.foo = 1\nreturn _G.foo", "GETTABLEKS") == 1, "the _G chain lost its GETTABLEKS")
+end
+assert(countOps("return _G", "GETIMPORT") == 0, "_G was imported instead of read from the proxy")
+assert(countOps("return _G", "GETGLOBAL") == 1, "_G lost its GETGLOBAL")
 assert(countOps("return math.pi", "GETTABLEKS", { optimizationLevel = 0 }) == 1, "O0 lost GETTABLEKS")
 
 -- Resolution belongs to one load: the same blob resolved against two roots holds two values.
@@ -144,6 +154,8 @@ assert(Luae.compile(twiceSource) == Luae.compile(twiceSource), "two O1 compilati
 do
     local source = [[
 local m = math
+local boom = { pcall(error, "boom") }
+local bad = { pcall(function() return m.abs({}) end) }
 local values = {
     m.abs(-1),
     m.max(1, 2),
@@ -152,8 +164,9 @@ local values = {
     string.sub("abcd", 2),
     bit32.band(7, 3),
     select("#", 1, 2),
-    pcall(error, "boom"),
-    pcall(function() return m.abs({}) end),
+    tostring(boom[1]),
+    tostring(boom[2]),
+    tostring(bad[1]),
     type(1),
     tostring(12),
     rawlen({ 1, 2 }),

@@ -70,7 +70,6 @@ function compiler.compile(source: any, options: any, shortSource: any): (string?
         return nil, withLocation(name, lexError.line, lexError.message)
     end
 
-    local settings = compiler.validateOptions(options)
     settings.optimizationLevel = headerLevel(hotComments or {}, settings.optimizationLevel)
 
     local parsed, tree = pcall(parser.parse, tokens)

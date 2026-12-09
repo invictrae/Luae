@@ -1,5 +1,7 @@
 local Builder = require("./builder")
+local analysis = require("./analysis")
 local bytecode = require("../bytecode")
+local registry = require("../stdlib/registry")
 
 local codegen = {}
 
@@ -338,10 +340,12 @@ end
 local Codegen = {}
 Codegen.__index = Codegen
 
-function Codegen.new(options: { debugLevel: number }): any
+function Codegen.new(options: { debugLevel: number, optimizationLevel: number? }): any
     return setmetatable({
         builder = Builder.new(),
         debugLevel = options.debugLevel,
+        optimizationLevel = options.optimizationLevel or 1,
+        globals = {},
         line = 1,
         regTop = 0,
         maxRegTop = 0,
@@ -612,9 +616,201 @@ function Codegen:compileInterpString(node: any, target: number)
     self.regTop = mark
 end
 
+local SELECT_VARARG = 57
+
+function Codegen:globalState(name: string): string
+    return self.globals[name] or "default"
+end
+
+function Codegen:canImportGlobal(node: any): boolean
+    -- The proxy is the only writable _G, so importing the root's _G would bypass the sandbox.
+    return self.optimizationLevel >= 1 and node.name ~= "_G" and self:globalState(node.name) ~= "written"
+end
+
+function Codegen:importConstant(ids: { number }): (number?, number?)
+    local count = #ids
+    local iid = count * 2 ^ 30
+    for index, id in ipairs(ids) do
+        if id >= 1024 then
+            return nil
+        end
+        iid += id * 2 ^ (20 - 10 * (index - 1))
+    end
+    local constant = self.builder:addImport(iid)
+    if constant >= 32768 then
+        return nil
+    end
+    return constant, iid
+end
+
+function Codegen:emitImport(target: number, names: { string }): boolean
+    local ids = table.create(#names)
+    for index, name in ipairs(names) do
+        ids[index] = self.builder:addConstantString(name)
+    end
+    local constant, iid = self:importConstant(ids)
+    if constant == nil then
+        return false
+    end
+    self.builder:emitAD(OP.GETIMPORT, target, constant)
+    self.builder:emitAux(iid)
+    return true
+end
+
+function Codegen:tryImportGlobal(node: any, target: number): boolean
+    if not self:canImportGlobal(node) then
+        return false
+    end
+    return self:emitImport(target, { node.name })
+end
+
+function Codegen:tryImportChain(node: any, target: number): boolean
+    if self.optimizationLevel < 1 then
+        return false
+    end
+    local base = node.base
+    local names
+    if base.kind == "Global" then
+        if self:globalState(base.name) ~= "default" then
+            return false
+        end
+        names = { base.name, node.name }
+    elseif base.kind == "IndexName" and base.base.kind == "Global" then
+        if self:globalState(base.base.name) ~= "default" then
+            return false
+        end
+        names = { base.base.name, base.name, node.name }
+    else
+        return false
+    end
+    return self:emitImport(target, names)
+end
+
+function Codegen:builtinId(expr: any): number?
+    if self.optimizationLevel < 1 then
+        return nil
+    end
+    local owner: string? = nil
+    local method: string
+    if expr.kind == "Global" then
+        if self:globalState(expr.name) ~= "default" then
+            return nil
+        end
+        method = expr.name
+    elseif expr.kind == "IndexName" then
+        local base = expr.base
+        if base.kind == "Global" then
+            owner = base.name
+        elseif base.kind == "Local" then
+            local localVariable = base.localVar
+            local init = if localVariable.written then nil else localVariable.init
+            if init == nil then
+                return nil
+            end
+            if init.kind == "Global" then
+                owner = init.name
+            elseif init.kind == "Binary" and init.op == "or" and init.left.kind == "Global" then
+                owner = init.left.name
+            else
+                return nil
+            end
+        else
+            return nil
+        end
+        if owner == nil or self:globalState(owner) ~= "default" then
+            return nil
+        end
+        method = expr.name
+    else
+        return nil
+    end
+    return registry.fastcallId(owner, method)
+end
+
+function Codegen:literalConstant(expr: any): number?
+    if expr.kind == "Number" then
+        return self.builder:addConstantNumber(expr.value)
+    end
+    if expr.kind == "String" then
+        return self.builder:addConstantString(expr.value)
+    end
+    return nil
+end
+
+-- Upstream uses the generic form when no specialized form fits, including zero and many arguments.
+function Codegen:planFastcall(node: any): any?
+    local id = self:builtinId(node.callee)
+    if id == nil or id == SELECT_VARARG then
+        return nil
+    end
+    local count = #node.args
+    local last = node.args[count]
+    local simple = last == nil or (last.kind ~= "Call" and last.kind ~= "Vararg")
+    local maximum = 2
+    if count == 3 then
+        for _, argument in ipairs(node.args) do
+            if argument.kind == "Local" and self.variables[argument.localVar] ~= nil then
+                maximum = 3
+                break
+            end
+        end
+    end
+    if count >= 1 and count <= maximum and simple then
+        if count == 2 then
+            local constant = self:literalConstant(node.args[2])
+            if constant ~= nil then
+                return { id = id, form = "2K", constant = constant }
+            end
+        end
+        return { id = id, form = count }
+    end
+    return { id = id, form = "generic" }
+end
+
+function Codegen:planFastPcall(node: any): any?
+    if #node.args < 1 or not self:canImportGlobal(node.callee) then
+        return nil
+    end
+    local name = node.callee.name
+    if name == "pcall" then
+        return { form = "pcall", id = 0, explicit = #node.args }
+    end
+    if name == "xpcall" and #node.args >= 2 then
+        return { form = "pcall", id = 1, explicit = #node.args }
+    end
+    return nil
+end
+
+function Codegen:emitFastcall(fast: any, direct: { number }, argBase: number)
+    local builder = self.builder
+    local function slot(index: number): number
+        return direct[index] or argBase + index - 1
+    end
+    if fast.form == 1 then
+        builder:emitABC(OP.FASTCALL1, fast.id, slot(1), 0)
+    elseif fast.form == 2 then
+        builder:emitABC(OP.FASTCALL2, fast.id, slot(1), 0)
+        builder:emitAux(slot(2))
+    elseif fast.form == "2K" then
+        builder:emitABC(OP.FASTCALL2K, fast.id, slot(1), 0)
+        builder:emitAux(fast.constant)
+    elseif fast.form == 3 then
+        builder:emitABC(OP.FASTCALL3, fast.id, slot(1), 0)
+        builder:emitAux(slot(2) + slot(3) * 256)
+    elseif fast.form == "pcall" then
+        builder:emitABC(OP.FASTPCALL, fast.id, fast.explicit, 0)
+    else
+        builder:emitABC(OP.FASTCALL, fast.id, 0, 0)
+    end
+end
+
 function Codegen:compileCall(node: any, target: number, count: number, multret: boolean)
     local mark = self.regTop
     local methodCall = node.selfCall == true
+    local fast = nil
+    if not methodCall then
+        fast = self:planFastcall(node) or self:planFastPcall(node)
+    end
     local args = 1 + #node.args + (if methodCall then 1 else 0)
     local total = math.max(args, count)
     local base
@@ -640,17 +836,31 @@ function Codegen:compileCall(node: any, target: number, count: number, multret: 
         argBase = base + 1
     end
 
+    local direct = {}
+    if fast ~= nil and fast.form ~= "generic" and fast.form ~= "pcall" then
+        for index, argument in ipairs(node.args) do
+            if not (fast.form == "2K" and index == 2) and argument.kind == "Local" then
+                local reg = self.variables[argument.localVar]
+                if reg ~= nil then
+                    direct[index] = reg
+                end
+            end
+        end
+    end
+
     local multCall = false
     for index, argument in ipairs(node.args) do
         local slot = argBase + index - 1
-        if index == #node.args then
-            if self.regTop <= slot then
+        if direct[index] == nil then
+            if index == #node.args then
+                if self.regTop <= slot then
+                    self.regTop = slot + 1
+                end
+                multCall = self:compileExprN(argument, slot, 0)
+            else
                 self.regTop = slot + 1
+                self:compileExpr(argument, slot)
             end
-            multCall = self:compileExprN(argument, slot, 0)
-        else
-            self.regTop = slot + 1
-            self:compileExpr(argument, slot)
         end
     end
     self.regTop = argBase + #node.args
@@ -660,6 +870,28 @@ function Codegen:compileCall(node: any, target: number, count: number, multret: 
     else
         self:emitLine(node)
     end
+
+    if fast ~= nil then
+        if fast.form == "pcall" then
+            fast.explicit = #node.args - (if multCall then 1 else 0)
+        end
+        local fastLabel = self.builder:emitLabel()
+        self:emitFastcall(fast, direct, argBase)
+        if fast.form == "2K" then
+            self.builder:emitAD(OP.LOADK, argBase + 1, fast.constant)
+        end
+        for index in ipairs(node.args) do
+            local reg = direct[index]
+            if reg ~= nil then
+                local slot = argBase + index - 1
+                if reg ~= slot then
+                    self.builder:emitABC(OP.MOVE, slot, reg, 0)
+                end
+            end
+        end
+        self.builder:patchSkipC(fastLabel, self.builder:emitLabel())
+    end
+
     local params = if multCall then 0 else argBase - base + #node.args
     self.builder:emitABC(OP.CALL, base, params, multret and 0 or count + 1)
     if not multret then
@@ -860,15 +1092,19 @@ function Codegen:compileExpr(node: any, target: number)
             builder:emitABC(OP.GETUPVAL, target, index, 0)
         end
     elseif kind == "Global" then
-        builder:emitABC(OP.GETGLOBAL, target, 0, 0)
-        builder:emitAux(builder:addConstantString(node.name))
+        if not self:tryImportGlobal(node, target) then
+            builder:emitABC(OP.GETGLOBAL, target, 0, 0)
+            builder:emitAux(builder:addConstantString(node.name))
+        end
     elseif kind == "IndexName" then
-        local mark = self.regTop
-        local base = self:compileExprAuto(node.base)
-        self:setLine(node.indexLine)
-        builder:emitABC(OP.GETTABLEKS, target, base, 0)
-        builder:emitAux(builder:addConstantString(node.name))
-        self.regTop = mark
+        if not self:tryImportChain(node, target) then
+            local mark = self.regTop
+            local base = self:compileExprAuto(node.base)
+            self:setLine(node.indexLine)
+            builder:emitABC(OP.GETTABLEKS, target, base, 0)
+            builder:emitAux(builder:addConstantString(node.name))
+            self.regTop = mark
+        end
     elseif kind == "Index" then
         local mark = self.regTop
         local base = self:compileExprAuto(node.base)
@@ -1444,8 +1680,10 @@ function Codegen:compileChunk(tree: any): string
     return builder:finalize(main)
 end
 
-function codegen.compile(tree: any, options: { debugLevel: number }): string
-    return Codegen.new(options):compileChunk(tree)
+function codegen.compile(tree: any, options: { debugLevel: number, optimizationLevel: number? }): string
+    local instance = Codegen.new(options)
+    instance.globals = analysis.run(tree)
+    return instance:compileChunk(tree)
 end
 
 return codegen
