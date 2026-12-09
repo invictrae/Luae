@@ -1051,6 +1051,9 @@ local function parseFunctionStatement(): ast.Stat
         debugName = method.value
         hasself = true
     end
+    if not isLValue(target) then
+        fail(target, "cannot assign to this expression")
+    end
     local func = parseFunctionBody(hasself, debugName, line)
     local stat = ast.functionStat(target, func, line)
     return stat
