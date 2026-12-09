@@ -1,4 +1,5 @@
 local errors = require("./errors")
+local patternEngine = require("./stdlib/pattern")
 
 local stdlib = {}
 
@@ -369,22 +370,36 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
 
     local function stringFindCallback(vm: any, args: any): { any }
         local subject = checkString(vm, args, 1, "find")
-        local pattern = checkString(vm, args, 2, "find")
+        local source = checkString(vm, args, 2, "find")
         local init = optInteger(vm, args, 3, "find", 1)
-        if init < 0 then
-            init += #subject + 1
+        return patternEngine.find(vm, subject, source, init, args[4] ~= nil and args[4] ~= false)
+    end
+
+    local function stringMatchCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "match")
+        local source = checkString(vm, args, 2, "match")
+        local init = optInteger(vm, args, 3, "match", 1)
+        return patternEngine.match(vm, subject, source, init)
+    end
+
+    local function stringGmatchCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "gmatch")
+        local source = checkString(vm, args, 2, "gmatch")
+        local iterator = patternEngine.gmatch(subject, source)
+        state.builtinNames[iterator] = ""
+        return { n = 1, [1] = iterator }
+    end
+
+    local function stringGsubCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "gsub")
+        local source = checkString(vm, args, 2, "gsub")
+        local replacement = args[3]
+        local max = optInteger(vm, args, 4, "gsub", #subject + 1)
+        local kind = type(replacement)
+        if kind ~= "number" and kind ~= "string" and kind ~= "function" and kind ~= "table" then
+            vm.raiseLibrary(errors.invalidArgumentType(3, "gsub", "string/function/table", vm.typeName(replacement)))
         end
-        init = math.max(init, 1)
-        if init > #subject + 1 then
-            return { n = 1, [1] = nil }
-        end
-        local lastStart = #subject - #pattern + 1
-        for start = init, lastStart do
-            if adapter.string.sub(subject, start, start + #pattern - 1) == pattern then
-                return { n = 2, [1] = start, [2] = start + #pattern - 1 }
-            end
-        end
-        return { n = 1, [1] = nil }
+        return patternEngine.gsub(vm, subject, source, replacement, max)
     end
 
     local function stringLenCallback(vm: any, args: any): { any }
@@ -624,8 +639,11 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         char = stringCharCallback,
         find = stringFindCallback,
         format = formatCallback,
+        gmatch = stringGmatchCallback,
+        gsub = stringGsubCallback,
         len = stringLenCallback,
         lower = stringLowerCallback,
+        match = stringMatchCallback,
         rep = stringRepCallback,
         reverse = stringReverseCallback,
         split = stringSplitCallback,
