@@ -162,6 +162,19 @@ end
 local function pick<T>(value: T, other: T?): T
     return if value ~= nil then value else other :: T
 end
+@native
+local function scaled(value: number): number
+    return value * 2
+end
+@deprecated("use pick")
+@checked
+local function legacy(value: number): number
+    return value
+end
+@[checked, native]
+local function listed(value: number): number
+    return value
+end
 const scale: number = 2
 local point: Point = { x = 1, y = 2 }
 local f = pick<<number>>(4, 9)
@@ -429,6 +442,25 @@ do
     end
     assert(not ok, "the proto limit was not enforced")
     assert(tostring(message):find("child proto count", 1, true) ~= nil, "the proto limit error is wrong")
+end
+
+do
+    local constantBuilder = Builder.new()
+    constantBuilder:beginFunction(0, false)
+    constantBuilder:setFunctionLine(1)
+    constantBuilder:setDebugLine(7)
+    -- The guard is what matters; the real table is unreachable within a test.
+    constantBuilder.current.constants = setmetatable({}, {
+        __len = function()
+            return bytecode.MAX_CONSTANT
+        end,
+    })
+    local ok, message = pcall(function()
+        constantBuilder:addConstantString("x")
+    end)
+    assert(not ok, "the constant limit was not enforced")
+    assert(message.line == 7, "the constant limit error has no location")
+    assert(tostring(message):find("constant table", 1, true) ~= nil, "the constant limit error is wrong")
 end
 
 -- Emitted chunks carry no feedback, type info, inlinable cost or feedback opcodes.
