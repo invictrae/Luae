@@ -1,4 +1,5 @@
 local bytecode = require("../bytecode")
+local environments = require("../sandbox/environments")
 local errors = require("../errors")
 
 local execute = {}
@@ -717,6 +718,21 @@ local function invokeHostValue(context: any, callee: any, args: any): any
     return results
 end
 
+local function fastResults(context: any, frame: any, callee: any, args: any, ra: number, nresults: number)
+    local results = invokeHostValue(context, callee, args)
+    local registers = frame.registers
+    if nresults < 0 then
+        for index = 1, results.n do
+            registers[ra + index - 1] = results[index]
+        end
+        frame.top = ra + results.n
+    else
+        for index = 1, nresults do
+            registers[ra + index - 1] = results[index]
+        end
+    end
+end
+
 local function protectedCall(context: any, kind: string, callee: any, args: any, handler: any): any
     local depth = #context.frames
     local savedCalls = context.calls
@@ -768,6 +784,8 @@ local function createContext(vm: any, environment: any, chunkName: string): any
         mirror = vm.mirror,
         closures = vm.closures,
         builtinNames = vm.builtinNames,
+        fastcalls = vm.fastcalls,
+        fastpcalls = vm.fastpcalls,
         tableIterator = vm.tableIterator,
         environment = environment,
         chunkName = chunkName,
@@ -891,6 +909,22 @@ function runFrames(context: any): any
             local name = constants[code[pc + 1] + 1]
             setTable(context, frameEnvironment(context, frame), name, registers[a])
             nextPc = pc + 2
+        elseif op == OP.GETIMPORT then
+            local imported = constants[decodeD(word) + 1]
+            local environment = frameEnvironment(context, frame)
+            if imported ~= nil and environments.isSafe(environment) then
+                registers[a] = imported
+            else
+                local aux = code[pc + 1]
+                local count = math.floor(aux / 2 ^ 30)
+                local value = environment
+                for index = 0, count - 1 do
+                    local id = math.floor(aux / 2 ^ (20 - 10 * index)) % 1024
+                    value = getTable(context, value, constants[id + 1])
+                end
+                registers[a] = value
+            end
+            nextPc = pc + 2
         elseif op == OP.GETUPVAL then
             local metadata = context.closures[frame.closure]
             registers[a] = readCell(metadata.upvalues[b + 1])
@@ -987,6 +1021,68 @@ function runFrames(context: any): any
             frame.pc = nextPc
             callValue(context, registers[a], a, argc, nresults, frame)
             continue
+        elseif
+            op == OP.FASTCALL
+            or op == OP.FASTCALL1
+            or op == OP.FASTCALL2
+            or op == OP.FASTCALL2K
+            or op == OP.FASTCALL3
+        then
+            local call = code[pc + 1 + c]
+            local ra = math.floor(call / 256) % 256
+            local nresults = math.floor(call / 16777216) % 256 - 1
+            local callee = context.fastcalls[a]
+            if callee ~= nil and environments.isSafe(frameEnvironment(context, frame)) then
+                local args
+                if op == OP.FASTCALL then
+                    local nparams = math.floor(call / 65536) % 256 - 1
+                    if nparams < 0 then
+                        nparams = frame.top - (ra + 1)
+                    end
+                    args = { n = nparams }
+                    for index = 1, nparams do
+                        args[index] = registers[ra + index]
+                    end
+                elseif op == OP.FASTCALL1 then
+                    args = { n = 1, [1] = registers[b] }
+                elseif op == OP.FASTCALL2 then
+                    args = { n = 2, [1] = registers[b], [2] = registers[code[pc + 1]] }
+                elseif op == OP.FASTCALL2K then
+                    args = { n = 2, [1] = registers[b], [2] = constants[code[pc + 1] + 1] }
+                else
+                    local aux = code[pc + 1]
+                    local second = aux % 256
+                    local third = math.floor(aux / 256) % 256
+                    args = { n = 3, [1] = registers[b], [2] = registers[second], [3] = registers[third] }
+                end
+                frame.pc = pc + c + 2
+                fastResults(context, frame, callee, args, ra, nresults)
+                continue
+            end
+            nextPc = pc + (if op == OP.FASTCALL2 or op == OP.FASTCALL2K or op == OP.FASTCALL3 then 2 else 1)
+        elseif op == OP.FASTPCALL then
+            local call = code[pc + 1 + c]
+            local ra = math.floor(call / 256) % 256
+            local nresults = math.floor(call / 16777216) % 256 - 1
+            local callee = context.fastpcalls[a]
+            if
+                callee ~= nil
+                and environments.isSafe(frameEnvironment(context, frame))
+                and context.calls == context.baseCalls
+            then
+                local nparams = math.floor(call / 65536) % 256 - 1
+                if nparams < 0 then
+                    nparams = frame.top - (ra + 1)
+                end
+                local args = { n = nparams }
+                for index = 1, nparams do
+                    args[index] = registers[ra + index]
+                end
+                frame.pc = pc + c + 2
+                fastResults(context, frame, callee, args, ra, nresults)
+                continue
+            end
+            nextPc = pc + 1
         elseif op == OP.RETURN then
             local count = if b > 0 then b - 1 else frame.top - a
             local results = { n = count }

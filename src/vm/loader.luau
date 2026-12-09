@@ -8,6 +8,19 @@ local function invalid(detail: string): never
     error({ invalid = detail }, 0)
 end
 
+local function isFastcall(op: number): boolean
+    return op == OP.FASTCALL
+        or op == OP.FASTCALL1
+        or op == OP.FASTCALL2
+        or op == OP.FASTCALL2K
+        or op == OP.FASTCALL3
+        or op == OP.FASTPCALL
+end
+
+local function hasFastcallAux(op: number): boolean
+    return op == OP.FASTCALL2 or op == OP.FASTCALL2K or op == OP.FASTCALL3
+end
+
 local function validateCode(
     code: { number },
     sizeCode: number,
@@ -63,6 +76,62 @@ local function validateCode(
             end
             if constantKinds[aux + 1] ~= TAG.STRING then
                 invalid(name .. " constant is not a string")
+            end
+        elseif op == OP.GETIMPORT then
+            local d = bytecode.decodeD(word)
+            if d < 0 or d >= sizeK then
+                invalid("constant index out of range")
+            end
+            if constantKinds[d + 1] ~= TAG.IMPORT then
+                invalid("GETIMPORT constant is not an import")
+            end
+            if pc == sizeCode then
+                invalid("missing GETIMPORT aux")
+            end
+            local aux = code[pc + 1]
+            local count = math.floor(aux / 2 ^ 30)
+            if count < 1 or count > 3 then
+                invalid("invalid import id")
+            end
+            for shift = 0, count - 1 do
+                local id = math.floor(aux / 2 ^ (20 - 10 * shift)) % 1024
+                if id >= sizeK or constantKinds[id + 1] ~= TAG.STRING then
+                    invalid("GETIMPORT name is not a string constant")
+                end
+            end
+            pc += 1
+        elseif isFastcall(op) then
+            local target = pc + 1 + c
+            if target < 1 or target > sizeCode then
+                invalid(name .. " skip out of range")
+            end
+            if code[target] % 256 ~= OP.CALL then
+                invalid(name .. " does not target a CALL")
+            end
+            if hasFastcallAux(op) and pc == sizeCode then
+                invalid("missing " .. name .. " aux")
+            end
+            if op == OP.FASTCALL1 or op == OP.FASTCALL2 or op == OP.FASTCALL2K or op == OP.FASTCALL3 then
+                if b >= maxStack then
+                    invalid("register out of range")
+                end
+            end
+            if hasFastcallAux(op) then
+                local aux = code[pc + 1]
+                if op == OP.FASTCALL2 then
+                    if aux >= maxStack then
+                        invalid("register out of range")
+                    end
+                elseif op == OP.FASTCALL2K then
+                    if aux >= sizeK then
+                        invalid("constant index out of range")
+                    end
+                else
+                    if aux % 256 >= maxStack or math.floor(aux / 256) % 256 >= maxStack then
+                        invalid("register out of range")
+                    end
+                end
+                pc += 1
             end
         elseif op == OP.GETUPVAL or op == OP.SETUPVAL then
             if b >= numUpvalues then
@@ -200,7 +269,45 @@ local function validateCode(
     end
 end
 
-local function parse(blob: string): any
+local function lookup(value: any, key: any): any
+    for _ = 1, 10 do
+        if type(value) ~= "table" then
+            return nil
+        end
+        local result = value[key]
+        if result ~= nil then
+            return result
+        end
+        local metatable = getmetatable(value)
+        if type(metatable) ~= "table" then
+            return nil
+        end
+        local index = metatable.__index
+        if type(index) ~= "table" then
+            return nil
+        end
+        value = index
+    end
+    return nil
+end
+
+local function resolveImport(root: any, constants: { any }, iid: number): any
+    local count = math.floor(iid / 2 ^ 30)
+    if root == nil or count < 1 or count > 3 then
+        return nil
+    end
+    local value = root
+    for index = 0, count - 1 do
+        local id = math.floor(iid / 2 ^ (20 - 10 * index)) % 1024
+        value = lookup(value, constants[id + 1])
+        if value == nil then
+            return nil
+        end
+    end
+    return value
+end
+
+local function parse(blob: string, root: any): any
     local position = 2
     local length = #blob
 
@@ -371,6 +478,8 @@ local function parse(blob: string): any
                     invalid("invalid string id")
                 end
                 constants[constantIndex] = strings[id]
+            elseif tag == TAG.IMPORT then
+                constants[constantIndex] = resolveImport(root, constants, readU32("import id"))
             else
                 invalid(string.format("unsupported constant tag %d", tag))
             end
@@ -534,7 +643,7 @@ local function parse(blob: string): any
     }
 end
 
-function loader.load(blob: any): (any?, string?)
+function loader.load(blob: any, root: any): (any?, string?)
     if type(blob) ~= "string" then
         error("luae: module chunk must be a string, got " .. type(blob), 0)
     end
@@ -545,7 +654,7 @@ function loader.load(blob: any): (any?, string?)
     if version ~= bytecode.VERSION then
         return nil, string.format("luae: unsupported bytecode version %d (expected %d)", version, bytecode.VERSION)
     end
-    local ok, result = pcall(parse, blob)
+    local ok, result = pcall(parse, blob, root)
     if ok then
         return result
     end
