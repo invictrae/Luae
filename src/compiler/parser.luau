@@ -238,6 +238,27 @@ local function parseSimpleExpr(): ast.Expr
     elseif token.kind == "string" then
         advance()
         return ast.string(token.value, token.line)
+    elseif token.kind == "interpSimple" then
+        advance()
+        return ast.interpString({ token.value }, {}, token.line)
+    elseif token.kind == "interpBegin" then
+        advance()
+        local strings = { token.value }
+        local expressions = {}
+        while true do
+            expressions[#expressions + 1] = parseExpr(0)
+            local section = peek()
+            strings[#strings + 1] = section.value
+            if section.kind == "interpEnd" then
+                advance()
+                break
+            elseif section.kind == "interpMid" then
+                advance()
+            else
+                fail(section, "Malformed interpolated string")
+            end
+        end
+        return ast.interpString(strings, expressions, token.line)
     elseif token.kind == "keyword" then
         if token.value == "nil" then
             advance()
@@ -302,7 +323,7 @@ function parseExpr(limit: number): ast.Expr
     local left = parseUnary()
     while true do
         local token = peek()
-        local binary = BINARY[token.value]
+        local binary = if token.kind == "symbol" or token.kind == "keyword" then BINARY[token.value] else nil
         if binary == nil or binary.left <= limit then
             break
         end

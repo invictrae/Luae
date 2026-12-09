@@ -44,9 +44,8 @@ assert(
     "the module chunk with two arguments did not print correctly"
 )
 
-local longComment, longCommentMessage = Luae.compile("--[[ hello ]]")
-assert(longComment == nil, "a long comment compiled")
-assert(longCommentMessage == "script:1: Long comments are not supported", tostring(longCommentMessage))
+local longComment = assert(Luae.compile("--[[ hello ]] print(1)"), "a long comment did not compile")
+assert(runModuleChunk(longComment):gsub("%s+$", "") == "1", "the long comment chunk did not run")
 
 local function rejects(name: string, value: any)
     local ok, message = pcall(Luae.compile, SOURCE, { [name] = value })

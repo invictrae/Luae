@@ -45,6 +45,10 @@ function ast.string(value: string, line: number): any
     return node("String", line, { value = value })
 end
 
+function ast.interpString(strings: { string }, expressions: { Expr }, line: number): any
+    return node("InterpString", line, { strings = strings, expressions = expressions })
+end
+
 function ast.localRef(localVariable: Local, line: number): any
     return node("Local", line, { localVar = localVariable })
 end
