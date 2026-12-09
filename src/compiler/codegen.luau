@@ -722,6 +722,7 @@ function Codegen:compileTable(node: any, target: number)
             local isLast = index == #node.items
             if isLast then
                 local valueMark = self.regTop
+                self.regTop = slot + 1
                 local expanded = self:compileExprN(item.value, slot, 0)
                 self.regTop = valueMark
                 current += 1
