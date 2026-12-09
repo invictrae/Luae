@@ -569,11 +569,19 @@ local function unwind(context: any, depth: number)
     end
 end
 
+local function closureEnvironment(context: any, closure: any): any
+    local metadata = context.closures[closure]
+    if metadata ~= nil and metadata.environment ~= nil then
+        return metadata.environment
+    end
+    return nil
+end
+
 local function frameEnvironment(context: any, frame: any): any
     if frame.kind == "lua" then
-        local metadata = context.closures[frame.closure]
-        if metadata ~= nil and metadata.environment ~= nil then
-            return metadata.environment
+        local environment = closureEnvironment(context, frame.closure)
+        if environment ~= nil then
+            return environment
         end
     end
     return context.environment
@@ -802,6 +810,9 @@ local function createContext(vm: any, environment: any, chunkName: string): any
     end
     context.frameEnvironment = function(frame: any): any
         return frameEnvironment(context, frame)
+    end
+    context.closureEnvironment = function(closure: any): any
+        return closureEnvironment(context, closure)
     end
     context.index = function(base: any, key: any): any
         return getTable(context, base, key)
