@@ -1,6 +1,7 @@
 local bitlib = require("./stdlib/bitlib")
 local errors = require("./errors")
 local mathlib = require("./stdlib/mathlib")
+local oslib = require("./stdlib/oslib")
 local packEngine = require("./stdlib/pack")
 local patternEngine = require("./stdlib/pattern")
 local utf8lib = require("./stdlib/utf8lib")
@@ -1338,6 +1339,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
     end
 
     local mathLibrary = mathlib.create(adapter)
+    local osLibrary = oslib.create(adapter)
     local bitLibrary = bitlib.create(adapter)
     local utf8Library = utf8lib.create(adapter, state)
 
@@ -1363,6 +1365,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         type = typeCallback,
         typeof = typeofCallback,
         bit32 = bitLibrary,
+        os = osLibrary,
         math = mathLibrary,
         string = stringLibrary,
         table = tableLibrary,
