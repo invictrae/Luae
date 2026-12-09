@@ -257,4 +257,26 @@ expectError(
     "a long string advances the source line"
 )
 
+expectOutput(
+    "print(pcall(string.rep, 'x', 1/0))\n"
+        .. "print(pcall(string.rep, 'x', 2147483648))\n"
+        .. "print(pcall(string.rep, 'x', -2147483649))\n"
+        .. "print(select('#', string.byte('abc', 1, 2147483648)))\n"
+        .. "print(select('#', string.byte('abc', 1, 1/0)))\n"
+        .. "print(select('#', string.byte('abc', 2147483648)))\n"
+        .. "print(pcall(string.char, 0/0))\n"
+        .. "print(pcall(tonumber, '10', 0/0))\n"
+        .. "print(pcall(tonumber, '10', 1/0))",
+    "true\t\n"
+        .. "true\t\n"
+        .. "true\t\n"
+        .. "0\n"
+        .. "0\n"
+        .. "0\n"
+        .. "false\tinvalid argument #1 to 'char' (invalid value)\n"
+        .. "false\tinvalid argument #2 to 'tonumber' (base out of range)\n"
+        .. "false\tinvalid argument #2 to 'tonumber' (base out of range)\n",
+    "out-of-range numbers convert like luaL_checkinteger"
+)
+
 print("strings: ok")

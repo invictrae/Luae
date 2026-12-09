@@ -8,6 +8,7 @@ local INT_MAX = 2147483647
 local MAX_STRING_SIZE = 1073741824
 local MAX_CSTACK = 8000
 local FORMAT_FLAGS = "-+ #0"
+local INT_MIN = -2147483648
 
 local function toInteger(value: any): number?
     local number = tonumber(value)
@@ -15,9 +16,15 @@ local function toInteger(value: any): number?
         return nil
     end
     if number >= 0 then
-        return math.floor(number)
+        number = math.floor(number)
+    else
+        number = math.ceil(number)
     end
-    return math.ceil(number)
+    -- luaL_checkinteger returns a C int, and an out-of-range or NaN double converts to INT_MIN here.
+    if number ~= number or number < INT_MIN or number > INT_MAX then
+        return INT_MIN
+    end
+    return number
 end
 
 function stdlib.create(state: any): ({ [string]: any }, { { name: string, value: any } })
