@@ -888,7 +888,14 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         return frames[index]
     end
 
-    local function describe(source: string, line: number, name: string?, nparams: number, vararg: boolean, func: any): any
+    local function describe(
+        source: string,
+        line: number,
+        name: string?,
+        nparams: number,
+        vararg: boolean,
+        func: any
+    ): any
         return {
             source = source,
             line = line,
@@ -911,14 +918,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         local metadata = vm.closures[value]
         if metadata ~= nil then
             local proto = metadata.proto
-            return describe(
-                metadata.source,
-                proto.linedefined,
-                proto.debugName,
-                proto.numParams,
-                proto.isVararg,
-                value
-            )
+            return describe(metadata.source, proto.linedefined, proto.debugName, proto.numParams, proto.isVararg, value)
         end
         return describe("[C]", -1, vm.builtinNames[value], 0, true, value)
     end
