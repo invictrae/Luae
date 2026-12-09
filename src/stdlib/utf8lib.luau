@@ -12,13 +12,18 @@ local LIMITS = { 0xFF, 0x7F, 0x7FF, 0xFFFF }
 local CHARPATTERN = "[\0-\127\194-\244][\128-\191]*"
 
 local function toInteger(value: number): number
-    if value ~= value or value < INT_MIN or value > INT_MAX then
+    if value ~= value then
         return INT_MIN
     end
     if value >= 0 then
-        return math.floor(value)
+        value = math.floor(value)
+    else
+        value = math.ceil(value)
     end
-    return math.ceil(value)
+    if value < INT_MIN or value > INT_MAX then
+        return INT_MIN
+    end
+    return value
 end
 
 local function posrelat(position: number, length: number): number

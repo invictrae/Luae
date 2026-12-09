@@ -20,13 +20,16 @@ local function toInteger(value: any): number?
     if number == nil then
         return nil
     end
+    if number ~= number then
+        return INT_MIN
+    end
     if number >= 0 then
         number = math.floor(number)
     else
         number = math.ceil(number)
     end
-    -- luaL_checkinteger returns a C int, and an out-of-range or NaN double converts to INT_MIN here.
-    if number ~= number or number < INT_MIN or number > INT_MAX then
+    -- luaL_checkinteger truncates toward zero first, then an out-of-range C int becomes INT_MIN.
+    if number < INT_MIN or number > INT_MAX then
         return INT_MIN
     end
     return number

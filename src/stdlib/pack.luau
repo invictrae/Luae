@@ -74,13 +74,18 @@ end
 
 local function checkInteger(vm: any, args: any, index: number, name: string): number
     local value = checkNumber(vm, args, index, name)
-    if value ~= value or value < -2147483648 or value > INT_MAX then
+    if value ~= value then
         return -2147483648
     end
     if value >= 0 then
-        return math.floor(value)
+        value = math.floor(value)
+    else
+        value = math.ceil(value)
     end
-    return math.ceil(value)
+    if value < -2147483648 or value > INT_MAX then
+        return -2147483648
+    end
+    return value
 end
 
 -- The C cast truncates toward zero, and out-of-range or NaN doubles become LLONG_MIN on x64.
