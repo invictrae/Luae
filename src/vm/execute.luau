@@ -378,9 +378,6 @@ local function lengthOf(context: any, value: any): number
     if valueType == "string" then
         return #value
     end
-    if valueType == "buffer" then
-        return context.adapter.buffer.len(value)
-    end
     local tm = metamethod(context, value, "__len")
     if tm == nil then
         if valueType == "table" then
