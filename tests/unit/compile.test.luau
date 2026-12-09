@@ -294,6 +294,34 @@ do
     assert(jumpResults[1] == true and jumpResults[2] == nil, "the long jump did not run correctly")
 end
 
+-- A jump that fits 16 bits is repatched after another jump expands the code.
+do
+    local jumpBuilder = Builder.new()
+    local functionId = jumpBuilder:beginFunction(0, false)
+    jumpBuilder:setFunctionLine(1)
+    jumpBuilder:setDebugLine(1)
+    local shortLabel = jumpBuilder:emitLabel()
+    jumpBuilder:emitAD(bytecode.OP.JUMP, 0, 0)
+    local longLabel = jumpBuilder:emitLabel()
+    jumpBuilder:emitAD(bytecode.OP.JUMP, 0, 0)
+    for _ = 1, 40000 do
+        jumpBuilder:emitABC(bytecode.OP.MOVE, 0, 0, 0)
+    end
+    jumpBuilder:emitABC(bytecode.OP.LOADB, 0, 1, 0)
+    jumpBuilder:emitABC(bytecode.OP.LOADB, 0, 1, 0)
+    local shortTarget = jumpBuilder:emitLabel()
+    jumpBuilder:emitABC(bytecode.OP.RETURN, 0, 2, 0)
+    local longTarget = jumpBuilder:emitLabel()
+    jumpBuilder:emitABC(bytecode.OP.RETURN, 0, 1, 0)
+    jumpBuilder:patchJump(shortLabel, shortTarget)
+    jumpBuilder:patchJump(longLabel, longTarget)
+    jumpBuilder:endFunction(1)
+    local jumpBlob = jumpBuilder:finalize(functionId)
+    local jumpScript = assert(newState():loadScript(jumpBlob))
+    local jumpResults = table.pack(jumpScript:run())
+    assert(jumpResults[1] == true and jumpResults[2] == nil, "the short jump was not repatched after expansion")
+end
+
 -- A backward jump beyond 16 bits also expands and loads.
 do
     local jumpBuilder = Builder.new()

@@ -1087,6 +1087,8 @@ function Codegen:compileStat(node: any)
         local reg = self:alloc(1)
         self:bindLocal(node.localVar, reg)
         self:compileExpr(node.func, reg)
+        -- The local exists only once its closure has been built.
+        self.debugLocals[#self.debugLocals].startpc = self.builder:emitLabel()
     elseif kind == "FunctionStat" then
         local mark = self.regTop
         local reg = self:alloc(1)

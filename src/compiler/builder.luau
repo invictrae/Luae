@@ -353,10 +353,10 @@ function Builder:patchJump(label: number, target: number)
     elseif math.abs(offset) < MAX_JUMP_DISTANCE then
         -- Long jumps are expanded into a trampoline at the end of the function.
         self.current.hasLongJumps = true
-        self.current.jumps[#self.current.jumps + 1] = { source = label, target = target }
     else
         fail("Exceeded jump distance limit; simplify the code to compile", self:line())
     end
+    self.current.jumps[#self.current.jumps + 1] = { source = label, target = target }
 end
 
 function Builder:addDebugLocal(name: string, reg: number, startpc: number, endpc: number)
@@ -416,9 +416,11 @@ function Builder:expandJumps()
         local offset = jump.target - jump.source - 1
         local source = remap[jump.source + 1]
         local newOffset = remap[jump.target + 1] - source - 1
-        if math.abs(newOffset) + 1 >= MAX_JUMP_DISTANCE then
+        local trampoline = math.abs(offset) >= LONG_JUMP_THRESHOLD
+        local direct = newOffset >= -32768 and newOffset <= 32767
+        if math.abs(newOffset) + 1 >= MAX_JUMP_DISTANCE or (not trampoline and not direct) then
             fail("Exceeded jump distance limit; simplify the code to compile", self:line())
-        elseif math.abs(offset) >= LONG_JUMP_THRESHOLD then
+        elseif trampoline then
             newCode[source] = bytecode.OP.JUMPX + ((newOffset + 1) % 16777216) * 256
             patchD(newCode, source + 1, -2)
         else
