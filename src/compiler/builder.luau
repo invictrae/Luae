@@ -123,6 +123,8 @@ local function writeProto(parts: { string }, proto: any)
             parts[#parts + 1] = string.pack("<d", constant.value)
         elseif constant.tag == bytecode.CONSTANT_TAG.STRING then
             writeVarInt(parts, constant.id)
+        elseif constant.tag == bytecode.CONSTANT_TAG.IMPORT then
+            parts[#parts + 1] = string.pack("<I4", constant.value)
         end
     end
     writeVarInt(parts, #proto.children)
@@ -323,6 +325,27 @@ function Builder:addConstantNumber(value: number): number
     return id
 end
 
+function Builder:addImport(iid: number): number
+    if self.current == nil then
+        fail("addImport called with no open function", self:line())
+    end
+    local key = "i\0" .. tostring(iid)
+    local id = self.current.constantIds[key]
+    if id ~= nil then
+        return id
+    end
+    if #self.current.constants >= bytecode.MAX_CONSTANT then
+        fail("constant table exceeds 8388608 entries", self:line())
+    end
+    id = #self.current.constants
+    self.current.constantIds[key] = id
+    self.current.constants[#self.current.constants + 1] = {
+        tag = bytecode.CONSTANT_TAG.IMPORT,
+        value = iid,
+    }
+    return id
+end
+
 function Builder:emitLabel(): number
     if self.current == nil then
         fail("emitLabel called with no open function", self:line())
@@ -357,6 +380,21 @@ function Builder:patchJump(label: number, target: number)
         fail("Exceeded jump distance limit; simplify the code to compile", self:line())
     end
     self.current.jumps[#self.current.jumps + 1] = { source = label, target = target }
+end
+
+-- Skip operands are 8-bit counts of words from the instruction to the guarded CALL.
+function Builder:patchSkipC(label: number, target: number)
+    if self.current == nil then
+        fail("patchSkipC called with no open function")
+    end
+    checkInteger(label, "skip label", 0, #self.current.code - 1)
+    checkInteger(target, "skip target", 0, #self.current.code)
+    local offset = target - label - 1
+    if offset < 0 or offset > 255 then
+        fail("Exceeded jump distance limit; simplify the code to compile", self:line())
+    end
+    local code = self.current.code
+    code[label + 1] = code[label + 1] % 16777216 + offset * 16777216
 end
 
 function Builder:addDebugLocal(name: string, reg: number, startpc: number, endpc: number)
