@@ -735,8 +735,8 @@ function parseSimpleType(allowPack: boolean)
             expectName()
             hasPrefix = true
         end
-        if not hasPrefix and token.value == "typeof" and checkSymbol("(") then
-            advance()
+        if not hasPrefix and token.value == "typeof" then
+            expectSymbol("(")
             parseExpr(0)
             expectSymbol(")")
         elseif checkSymbol("<") then
