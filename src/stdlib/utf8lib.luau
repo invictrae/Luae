@@ -7,7 +7,7 @@ local MAXUNICODE = 0x10FFFF
 local MAX_CSTACK = 8000
 local INT_MAX = 2147483647
 local INT_MIN = -2147483648
--- Lower bounds for 1, 2, 3 and 4 byte sequences.
+-- Overlong thresholds indexed by the continuation count.
 local LIMITS = { 0xFF, 0x7F, 0x7FF, 0xFFFF }
 local CHARPATTERN = "[\0-\127\194-\244][\128-\191]*"
 
