@@ -415,9 +415,9 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
             fn = frameAtLevel(context, level, "setfenv").closure
             threadForm = tonumber(first) == 0
         end
+        environments.markUnsafe(target)
         if threadForm then
             context.environment = target
-            environments.markUnsafe(target)
             return { n = 0 }
         end
         local metadata = context.closures[fn]
@@ -425,7 +425,6 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
             context.raiseLibrary(errors.cannotChangeEnvironment())
         end
         metadata.environment = target
-        environments.markUnsafe(target)
         return { n = 1, [1] = fn }
     end
 

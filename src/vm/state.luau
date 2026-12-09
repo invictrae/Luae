@@ -78,6 +78,7 @@ function state.createState(adapterRecord: any, options: any): any
     vm.coroutine = thread.install()
     -- loadstring compiles with the state defaults and runs the chunk on the calling thread.
     vm.loadString = function(context: any, source: string, chunkName: string?): (any?, string?)
+        environments.markUnsafe(context.environment)
         local name = chunkName or source
         local shortSource = errors.shortSource(name)
         local blob, message = compiler.compile(source, settings.compileOptions, shortSource)
@@ -89,7 +90,6 @@ function state.createState(adapterRecord: any, options: any): any
             return nil, loadMessage
         end
         local environment = context.environment
-        environments.markUnsafe(environment)
         local proto = module.protos[module.main + 1]
         return execute.makeClosure(context, proto, {}, shortSource, environment)
     end
