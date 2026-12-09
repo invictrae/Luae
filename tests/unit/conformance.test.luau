@@ -32,6 +32,59 @@ assert(crashed.crash == true, "a crash was not tagged as one")
 assert(parsed.crash ~= true, "a loader record was tagged as a crash")
 assert(timedOut.crash ~= true, "a timeout was tagged as a crash")
 
+local annotated = lib.hostFailure({ status = "FAIL", line = "-", message = "boom", crash = true })
+assert(annotated.message == "host crash: boom", "a host crash was not labelled")
+local language = lib.hostFailure({ status = "FAIL", line = "8", message = "bad", traceback = "-" })
+assert(language.message == "bad", "a language failure was labelled as a host crash")
+local rejection = lib.hostFailure({ status = "LOADFAIL", line = "-", message = "Unexpected character '.'" })
+assert(rejection.status == "LOADFAIL", "a loader rejection stopped being a LOADFAIL")
+
+local function hostManifest(hostBlob: { string }, hostBlobExcluded: { any }): any
+    local copy = table.clone(manifest)
+    copy.hostBlob = hostBlob
+    copy.hostBlobExcluded = hostBlobExcluded
+    return copy
+end
+
+assert(#lib.hostBlobProblems(manifest) == 0, "the shipped manifest has host blob problems")
+
+local shrunk = table.clone(manifest.hostBlob)
+table.remove(shrunk, 1)
+local problems = lib.hostBlobProblems(hostManifest(shrunk, manifest.hostBlobExcluded))
+assert(
+    #problems == 1 and string.find(problems[1], "assert.luau", 1, true) ~= nil,
+    "shrinking the host blob allowlist without a written reason did not fail"
+)
+
+local recorded = table.clone(manifest.hostBlobExcluded)
+table.insert(recorded, { file = "assert.luau", reason = "testing the recorded shrink" })
+assert(
+    #lib.hostBlobProblems(hostManifest(shrunk, recorded)) == 0,
+    "a host blob exclusion with a written reason was rejected"
+)
+
+local unreasoned = table.clone(manifest.hostBlobExcluded)
+table.insert(unreasoned, { file = "assert.luau", reason = "" })
+problems = lib.hostBlobProblems(hostManifest(shrunk, unreasoned))
+assert(
+    #problems == 1 and string.find(problems[1], "without a written reason", 1, true) ~= nil,
+    "a host blob exclusion without a written reason was accepted"
+)
+
+local expanded = table.clone(manifest.hostBlob)
+table.insert(expanded, "basic.luau")
+assert(
+    #lib.hostBlobProblems(hostManifest(expanded, manifest.hostBlobExcluded)) == 0,
+    "expanding the host blob allowlist was rejected"
+)
+
+local duplicated = table.clone(manifest.hostBlob)
+table.insert(duplicated, "assert.luau")
+assert(
+    #lib.hostBlobProblems(hostManifest(duplicated, manifest.hostBlobExcluded)) == 1,
+    "a duplicate host blob case was accepted"
+)
+
 local source = "one\ntwo\nthree\nfour\n"
 local blanked, counts = lib.blank(source, { { from = 2, to = 3 } })
 assert(blanked == "one\n\n\nfour\n", "blanking did not keep the line endings")
