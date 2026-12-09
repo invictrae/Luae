@@ -734,6 +734,9 @@ local function createContext(vm: any, environment: any, chunkName: string): any
     context.getMetamethod = function(value: any, name: string): any
         return metamethod(context, value, name)
     end
+    context.index = function(base: any, key: any): any
+        return getTable(context, base, key)
+    end
     context.lessThan = function(left: any, right: any): boolean
         return lessThan(context, left, right, false)
     end
