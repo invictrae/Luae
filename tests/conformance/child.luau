@@ -168,19 +168,7 @@ local function createState(): any
     })
 end
 
-local environment = nil
-
-local function intoFunction(script: any): any
-    return function(...: any): any
-        local results = table.pack(script:run(...))
-        if results[1] ~= true then
-            error(results[2], 0)
-        end
-        return table.unpack(results, 2, results.n)
-    end
-end
-
-local function capabilities(state: any): any
+local function capabilities(): any
     return {
         print = function(...: any)
             write(join(...))
@@ -191,28 +179,6 @@ local function capabilities(state: any): any
         limitedstack = true,
         is_native_if_supported = function(): boolean
             return true
-        end,
-        loadstring = function(source: string, chunkName: string?): any
-            local name = chunkName or source
-            local blob = Luae.compile(source, { optimizationLevel = 1, debugLevel = 1 })
-            if blob == nil then
-                local nested, named = state:createScript(source, {
-                    chunkName = name,
-                    environment = environment,
-                })
-                if nested == nil then
-                    return nil, named
-                end
-                return intoFunction(nested)
-            end
-            local nested, loadMessage = state:loadScript(blob, {
-                chunkName = name,
-                environment = environment,
-            })
-            if nested == nil then
-                return nil, loadMessage
-            end
-            return intoFunction(nested)
         end,
         cYieldingIterator = if hasSetup("cYieldingIterator")
             then function(max: number, at: number): any
@@ -248,12 +214,11 @@ if mode == "vm" then
     local state = createState()
     local script, message = state:createScript(source, {
         chunkName = "=" .. file,
-        capabilities = capabilities(state),
+        capabilities = capabilities(),
     })
     if script == nil then
         fail("LOADFAIL", message, "=" .. file)
     end
-    environment = script.environment
     finish(table.pack(script:run()), "=" .. file)
 elseif mode == "compile" then
     local source = lib.source(upstream, file, manifest)
@@ -273,12 +238,11 @@ elseif mode == "blob" then
     local state = createState()
     local script, message = state:loadScript(fs.readFile(blobPath), {
         chunkName = "=" .. file,
-        capabilities = capabilities(state),
+        capabilities = capabilities(),
     })
     if script == nil then
         fail("LOADFAIL", message, "=" .. file)
     end
-    environment = script.environment
     finish(table.pack(script:run()), "=" .. file)
 elseif mode == "host" then
     local env = setmetatable({}, { __index = getfenv(0) })

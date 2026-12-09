@@ -86,6 +86,10 @@ function errors.metatableProtected(): string
     return "cannot change a protected metatable"
 end
 
+function errors.cannotChangeEnvironment(): string
+    return "'setfenv' cannot change environment of given object"
+end
+
 function errors.call(target: string): string
     return "attempt to call a " .. target .. " value"
 end
