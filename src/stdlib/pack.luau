@@ -214,6 +214,12 @@ local function isDigit(byte: number?): boolean
     return byte ~= nil and byte >= 48 and byte <= 57
 end
 
+-- Upstream scans a C string, so the first NUL byte ends the format.
+local function scanLength(adapter: any, fmt: string): number
+    local zero = adapter.string.find(fmt, "\0", 1, true)
+    return if zero == nil then #fmt else zero - 1
+end
+
 local function getNum(vm: any, header: any, fmt: string, position: number, default: number): (number, number)
     if not isDigit(header.byte(fmt, position)) then
         return default, position
@@ -323,7 +329,8 @@ local function getDetails(
     kind, size, position = getOption(vm, header, fmt, position)
     local align = size
     if kind == PADDALIGN then
-        if header.byte(fmt, position) == nil then
+        local nextByte = header.byte(fmt, position)
+        if nextByte == nil or nextByte == 0 then
             vm.raiseLibrary(errors.invalidArgument(1, header.name, "invalid next option for option 'X'"))
         end
         local nextKind
@@ -354,7 +361,7 @@ function pack.pack(vm: any, args: any): { any }
     local total = 0
     local position = 1
     local argument = 1
-    local length = #fmt
+    local length = scanLength(adapter, fmt)
     while position <= length do
         local kind, size, ntoalign
         kind, size, ntoalign, position = getDetails(vm, header, total, fmt, position)
@@ -443,7 +450,7 @@ function pack.packsize(vm: any, args: any): { any }
     local header = createHeader(adapter, "packsize")
     local total = 0
     local position = 1
-    local length = #fmt
+    local length = scanLength(adapter, fmt)
     while position <= length do
         local kind, size, ntoalign
         kind, size, ntoalign, position = getDetails(vm, header, total, fmt, position)
@@ -486,7 +493,7 @@ function pack.unpack(vm: any, args: any): { any }
     local output = { n = 0 }
     local count = 0
     local formatPosition = 1
-    local formatLength = #fmt
+    local formatLength = scanLength(adapter, fmt)
     while formatPosition <= formatLength do
         local kind, size, ntoalign
         kind, size, ntoalign, formatPosition = getDetails(vm, header, cursor, fmt, formatPosition)
