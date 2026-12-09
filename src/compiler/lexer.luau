@@ -350,14 +350,17 @@ local function lexInterpolationSection(source: string, index: number, line: numb
     malformed(line, "Malformed interpolated string")
 end
 
-function lexer.lex(source: string): ({ any }?, Diagnostic?)
+function lexer.lex(source: string): ({ any }?, Diagnostic?, { any }?)
     local tokens = {}
+    local hotComments = {}
     local index = 1
     local line = 1
     local length = #source
     local braceStack: { string } = {}
+    local atStart = true
 
     local function add(kind: string, value: any, tokenLine: number)
+        atStart = false
         tokens[#tokens + 1] = {
             kind = kind,
             value = value,
@@ -382,6 +385,11 @@ function lexer.lex(source: string): ({ any }?, Diagnostic?)
                 line = nextLine
             else
                 local newline = source:find("\n", index, true)
+                local stop = if newline then newline else length + 1
+                local text = source:sub(index + 2, stop - 1)
+                if atStart and text:sub(1, 1) == "!" then
+                    hotComments[#hotComments + 1] = { header = true, content = (text:sub(2):gsub("%s+$", "")) }
+                end
                 index = if newline then newline else length + 1
             end
         elseif isNameStart(character) then
@@ -485,7 +493,7 @@ function lexer.lex(source: string): ({ any }?, Diagnostic?)
     end
 
     add("eof", nil, line)
-    return tokens
+    return tokens, nil, hotComments
 end
 
 return lexer
