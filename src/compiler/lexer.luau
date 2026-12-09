@@ -180,7 +180,69 @@ local function lexNumber(source: string, index: number, line: number): (number, 
     return value, index
 end
 
-local function lexQuotedString(source: string, index: number, line: number): (string, number)
+local function decodeEscape(source: string, index: number, line: number): (string, number, number)
+    local escaped = source:sub(index + 1, index + 1)
+    if escaped == "" then
+        malformed(line, "Unterminated string")
+    elseif escaped == "z" then
+        index += 2
+        while index <= #source do
+            local following = source:sub(index, index)
+            if following == " " or following == "\t" or following == "\r" or following == "\v" or following == "\f" then
+                index += 1
+            elseif following == "\n" then
+                line += 1
+                index += 1
+            else
+                break
+            end
+        end
+        return "", index, line
+    elseif escaped == "\n" then
+        return "\n", index + 2, line + 1
+    elseif escaped == "\r" then
+        if source:sub(index + 2, index + 2) == "\n" then
+            return "\n", index + 3, line + 1
+        end
+        return "\n", index + 2, line
+    elseif escaped == "x" then
+        local digits = source:sub(index + 2, index + 3)
+        if not digits:match("^%x%x$") then
+            malformed(line, "String literal contains malformed escape sequence")
+        end
+        return string.char(tonumber(digits, 16) :: number), index + 4, line
+    elseif escaped == "u" then
+        if source:sub(index + 2, index + 2) ~= "{" then
+            malformed(line, "String literal contains malformed escape sequence")
+        end
+        local close = source:find("}", index + 3, true)
+        if close == nil then
+            malformed(line, "String literal contains malformed escape sequence")
+        end
+        local digits = source:sub(index + 3, close - 1)
+        if digits == "" or #digits > 16 or not digits:match("^%x+$") then
+            malformed(line, "String literal contains malformed escape sequence")
+        end
+        local encoded = encodeUtf8(tonumber(digits, 16) :: number)
+        if encoded == nil then
+            malformed(line, "String literal contains malformed escape sequence")
+        end
+        return encoded, close + 1, line
+    elseif escaped:match("%d") then
+        local digits = source:sub(index + 1, index + 3):match("^%d%d?%d?") :: string
+        local value = tonumber(digits) :: number
+        if value > 255 then
+            malformed(line, "String literal contains malformed escape sequence")
+        end
+        return string.char(value), index + 1 + #digits, line
+    elseif ESCAPES[escaped] ~= nil then
+        return ESCAPES[escaped], index + 2, line
+    else
+        return escaped, index + 2, line
+    end
+end
+
+local function lexQuotedString(source: string, index: number, line: number): (string, number, number)
     local quote = source:sub(index, index)
     local startLine = line
     index += 1
@@ -190,75 +252,15 @@ local function lexQuotedString(source: string, index: number, line: number): (st
         local current = source:sub(index, index)
         if current == quote then
             parts[#parts + 1] = source:sub(start, index - 1)
-            return table.concat(parts), index + 1
-        elseif current == "\n" then
+            return table.concat(parts), index + 1, line
+        elseif current == "\n" or current == "\r" then
             malformed(startLine, "Unterminated string")
         elseif current == "\\" then
             parts[#parts + 1] = source:sub(start, index - 1)
-            local escaped = source:sub(index + 1, index + 1)
-            if escaped == "" then
-                malformed(line, "Unterminated string")
-            elseif escaped == "z" then
-                index += 2
-                while index <= #source do
-                    local following = source:sub(index, index)
-                    if following == " " or following == "\t" or following == "\r" then
-                        index += 1
-                    elseif following == "\n" then
-                        line += 1
-                        index += 1
-                    else
-                        break
-                    end
-                end
-            elseif escaped == "\n" then
-                line += 1
-                parts[#parts + 1] = "\n"
-                index += 2
-            elseif escaped == "\r" then
-                line += 1
-                parts[#parts + 1] = "\n"
-                index += if source:sub(index + 2, index + 2) == "\n" then 3 else 2
-            elseif escaped == "x" then
-                local digits = source:sub(index + 2, index + 3)
-                if not digits:match("^%x%x$") then
-                    malformed(line, "String literal contains malformed escape sequence")
-                end
-                parts[#parts + 1] = string.char(tonumber(digits, 16) :: number)
-                index += 4
-            elseif escaped == "u" then
-                if source:sub(index + 2, index + 2) ~= "{" then
-                    malformed(line, "String literal contains malformed escape sequence")
-                end
-                local close = source:find("}", index + 3, true)
-                if close == nil then
-                    malformed(line, "String literal contains malformed escape sequence")
-                end
-                local digits = source:sub(index + 3, close - 1)
-                if digits == "" or #digits > 16 or not digits:match("^%x+$") then
-                    malformed(line, "String literal contains malformed escape sequence")
-                end
-                local encoded = encodeUtf8(tonumber(digits, 16) :: number)
-                if encoded == nil then
-                    malformed(line, "String literal contains malformed escape sequence")
-                end
-                parts[#parts + 1] = encoded
-                index = close + 1
-            elseif escaped:match("%d") then
-                local digits = source:sub(index + 1, index + 3):match("^%d%d?%d?") :: string
-                local value = tonumber(digits) :: number
-                if value > 255 then
-                    malformed(line, "String literal contains malformed escape sequence")
-                end
-                parts[#parts + 1] = string.char(value)
-                index += 1 + #digits
-            elseif ESCAPES[escaped] ~= nil then
-                parts[#parts + 1] = ESCAPES[escaped]
-                index += 2
-            else
-                parts[#parts + 1] = escaped
-                index += 2
-            end
+            local text, nextIndex, nextLine = decodeEscape(source, index, line)
+            parts[#parts + 1] = text
+            index = nextIndex
+            line = nextLine
             start = index
         else
             index += 1
@@ -267,11 +269,89 @@ local function lexQuotedString(source: string, index: number, line: number): (st
     malformed(startLine, "Unterminated string")
 end
 
+local function longBracketOpen(source: string, index: number): number?
+    if source:sub(index + 1, index + 1) == "[" then
+        return 0
+    end
+    if source:sub(index + 1, index + 1) ~= "=" then
+        return nil
+    end
+    local separator = index + 1
+    while source:sub(separator, separator) == "=" do
+        separator += 1
+    end
+    if source:sub(separator, separator) == "[" then
+        return separator - index - 1
+    end
+    return nil
+end
+
+local function normalizeLongString(raw: string): string
+    local start = 1
+    if raw:sub(1, 2) == "\r\n" then
+        start = 3
+    elseif raw:sub(1, 1) == "\n" then
+        start = 2
+    end
+    return (raw:sub(start):gsub("\r\n", "\n"))
+end
+
+local function lexLongString(source: string, index: number, separator: number, line: number): (string, number, number)
+    local contentStart = index + separator + 2
+    local scan = contentStart
+    local length = #source
+    while scan <= length do
+        local bracket = source:find("]", scan, true)
+        if bracket == nil then
+            break
+        end
+        local close = bracket + separator + 1
+        if source:sub(close, close) == "]" and source:sub(bracket + 1, close - 1) == string.rep("=", separator) then
+            local raw = source:sub(contentStart, bracket - 1)
+            local _, newlines = raw:gsub("\n", "")
+            return normalizeLongString(raw), close + 1, line + newlines
+        end
+        scan = bracket + 1
+    end
+    malformed(line, "Malformed multi-line string")
+end
+
+local function lexInterpolationSection(source: string, index: number, line: number): (string, boolean, number, number)
+    local parts = {}
+    local start = index
+    while index <= #source do
+        local current = source:sub(index, index)
+        if current == "`" then
+            parts[#parts + 1] = source:sub(start, index - 1)
+            return table.concat(parts), false, index + 1, line
+        elseif current == "\n" or current == "\r" then
+            malformed(line, "Malformed interpolated string")
+        elseif current == "{" then
+            if source:sub(index + 1, index + 1) == "{" then
+                malformed(line, "Double braces are not permitted within interpolated strings; did you mean '\\{'?")
+            end
+            parts[#parts + 1] = source:sub(start, index - 1)
+            return table.concat(parts), true, index + 1, line
+        elseif current == "\\" then
+            parts[#parts + 1] = source:sub(start, index - 1)
+            local text, nextIndex, nextLine = decodeEscape(source, index, line)
+            parts[#parts + 1] = text
+            index = nextIndex
+            line = nextLine
+            start = index
+        else
+            index += 1
+        end
+    end
+    malformed(line, "Malformed interpolated string")
+end
+
 function lexer.lex(source: string): ({ any }?, Diagnostic?)
     local tokens = {}
     local index = 1
     local line = 1
     local length = #source
+    local braceStack: { string } = {}
 
     local function add(kind: string, value: any, tokenLine: number)
         tokens[#tokens + 1] = {
@@ -289,11 +369,17 @@ function lexer.lex(source: string): ({ any }?, Diagnostic?)
         elseif character == " " or character == "\t" or character == "\r" or character == "\v" or character == "\f" then
             index += 1
         elseif character == "-" and source:sub(index + 1, index + 1) == "-" then
-            if source:sub(index + 2, index + 2) == "[" then
-                return nil, { line = line, message = "Long comments are not supported" }
+            local separator = if source:sub(index + 2, index + 2) == "["
+                then longBracketOpen(source, index + 2)
+                else nil
+            if separator ~= nil then
+                local _, nextIndex, nextLine = lexLongString(source, index + 2, separator, line)
+                index = nextIndex
+                line = nextLine
+            else
+                local newline = source:find("\n", index, true)
+                index = if newline then newline else length + 1
             end
-            local newline = source:find("\n", index, true)
-            index = if newline then newline else length + 1
         elseif isNameStart(character) then
             local start = index
             index += 1
@@ -307,13 +393,60 @@ function lexer.lex(source: string): ({ any }?, Diagnostic?)
             value, index = lexNumber(source, index, line)
             add("number", value, line)
         elseif character == '"' or character == "'" then
+            local tokenLine = line
             local value
-            value, index = lexQuotedString(source, index, line)
-            add("string", value, line)
+            value, index, line = lexQuotedString(source, index, line)
+            add("string", value, tokenLine)
+        elseif character == "`" then
+            local tokenLine = line
+            local value, opened, nextIndex, nextLine = lexInterpolationSection(source, index + 1, line)
+            index = nextIndex
+            line = nextLine
+            if opened then
+                braceStack[#braceStack + 1] = "interp"
+                add("interpBegin", value, tokenLine)
+            else
+                add("interpSimple", value, tokenLine)
+            end
         elseif
             character == "[" and (source:sub(index + 1, index + 1) == "[" or source:sub(index + 1, index + 1) == "=")
         then
-            return nil, { line = line, message = "Long strings are not supported" }
+            local separator = longBracketOpen(source, index)
+            if separator == nil then
+                return nil, { line = line, message = "Malformed multi-line string" }
+            end
+            local tokenLine = line
+            local value
+            value, index, line = lexLongString(source, index, separator, line)
+            add("string", value, tokenLine)
+        elseif character == "{" then
+            index += 1
+            if #braceStack > 0 then
+                braceStack[#braceStack + 1] = "normal"
+            end
+            add("symbol", "{", line)
+        elseif character == "}" then
+            index += 1
+            if #braceStack == 0 then
+                add("symbol", "}", line)
+            else
+                local kind = braceStack[#braceStack]
+                braceStack[#braceStack] = nil
+                if kind == "interp" then
+                    local tokenLine = line
+                    local value, opened, nextIndex, nextLine = lexInterpolationSection(source, index, line)
+                    index = nextIndex
+                    line = nextLine
+                    if opened then
+                        braceStack[#braceStack + 1] = "interp"
+                        add("interpMid", value, tokenLine)
+                    else
+                        add("interpEnd", value, tokenLine)
+                    end
+                else
+                    add("symbol", "}", line)
+                end
+            end
         else
             local matched = nil
             for candidate in pairs(SYMBOLS) do

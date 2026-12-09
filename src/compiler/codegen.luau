@@ -96,6 +96,13 @@ local function findLocalUse(expr: any, locals: { any: boolean }): any?
                 return found
             end
         end
+    elseif kind == "InterpString" then
+        for _, value in ipairs(expr.expressions) do
+            local found = findLocalUse(value, locals)
+            if found ~= nil then
+                return found
+            end
+        end
     elseif kind == "Function" then
         for _, statement in ipairs(expr.body) do
             local found = findLocalUseStat(statement, locals)
@@ -242,6 +249,10 @@ local function collectExpr(expr: any, out: { any })
         for _, item in ipairs(expr.items) do
             collectExpr(item.key, out)
             collectExpr(item.value, out)
+        end
+    elseif kind == "InterpString" then
+        for _, value in ipairs(expr.expressions) do
+            collectExpr(value, out)
         end
     end
 end
@@ -497,6 +508,37 @@ function Codegen:compileExprFunction(node: any, target: number)
             self.builder:emitABC(OP.CAPTURE, CAPTURE.UPVAL, index, 0)
         end
     end
+end
+
+function Codegen:compileInterpString(node: any, target: number)
+    local parts = {}
+    for index, text in ipairs(node.strings) do
+        parts[index] = (text:gsub("%%", "%%%%"))
+        if index <= #node.expressions then
+            parts[index] ..= "%*"
+        end
+    end
+    local formatString = table.concat(parts)
+    local count = #node.expressions
+    local mark = self.regTop
+    local base = self:alloc(2 + count)
+    self.regTop = base + 2
+    self:emitLine(node)
+    self.builder:emitAD(OP.LOADK, base, self.builder:addConstantString(formatString))
+    self.builder:emitABC(OP.NAMECALL, base, base, 0)
+    self.builder:emitAux(self.builder:addConstantString("format"))
+    for index, expression in ipairs(node.expressions) do
+        local slot = base + 1 + index
+        self.regTop = slot + 1
+        self:compileExpr(expression, slot)
+    end
+    self.regTop = base + 1 + count
+    self:emitLine(node)
+    self.builder:emitABC(OP.CALL, base, count + 2, 2)
+    if target ~= base then
+        self.builder:emitABC(OP.MOVE, target, base, 0)
+    end
+    self.regTop = mark
 end
 
 function Codegen:compileCall(node: any, target: number, count: number, multret: boolean)
@@ -786,6 +828,8 @@ function Codegen:compileExpr(node: any, target: number)
         self:compileExprFunction(node, target)
     elseif kind == "Table" then
         self:compileTable(node, target)
+    elseif kind == "InterpString" then
+        self:compileInterpString(node, target)
     elseif kind == "Call" then
         self:compileCall(node, target, 1, false)
     else
