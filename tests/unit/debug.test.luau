@@ -145,7 +145,7 @@ return select(2, pcall(debug.info)),
     select(2, pcall(debug.info, 1, "nn")),
     select(2, pcall(debug.info, function() end, "u")),
     select(2, pcall(debug.traceback, nil, -1)),
-    select(2, pcall(debug.traceback, co, -1))
+    select(2, pcall(debug.traceback, co, nil, -1))
 ]],
     {
         "invalid argument #1 to 'info' (function or level expected)",
