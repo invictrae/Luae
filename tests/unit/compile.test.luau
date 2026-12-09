@@ -14,8 +14,8 @@ local function newState(debugLevel: number?): any
     return Luae.createState(adapter, { debugLevel = debugLevel })
 end
 
-local function loadBlob(blob: string): any
-    local module, message = loader.load(blob)
+local function loadModuleChunk(chunk: string): any
+    local module, message = loader.load(chunk)
     assert(module ~= nil, tostring(message))
     return module
 end
@@ -189,13 +189,13 @@ end
 local n, word = checked(5, "x", 1)
 return f, s, t[2], i, n, word
 ]==]
-local typedBlob = assert(Luae.compile(typedSource))
-local typedModule = loadBlob(typedBlob)
+local typedChunk = assert(Luae.compile(typedSource))
+local typedModule = loadModuleChunk(typedChunk)
 for _, proto in ipairs(typedModule.protos) do
     assert(proto.typeInfoSize == 0, "a typed chunk carried type info")
 end
 local typedState = newState()
-local typedScript = assert(typedState:loadScript(typedBlob))
+local typedScript = assert(typedState:loadScript(typedChunk))
 local typedResults = table.pack(typedScript:run())
 assert(typedResults[1] == true, "the typed chunk failed: " .. tostring(typedResults[2]))
 assert(
@@ -207,15 +207,16 @@ assert(
 )
 
 local annotatedCode =
-    loadBlob(assert(Luae.compile("local x: number = 1\nlocal y = x :: number\nreturn y"))).protos[1].code
-local plainCode = loadBlob(assert(Luae.compile("local x = 1\nlocal y = x\nreturn y"))).protos[1].code
+    loadModuleChunk(assert(Luae.compile("local x: number = 1\nlocal y = x :: number\nreturn y"))).protos[1].code
+local plainCode = loadModuleChunk(assert(Luae.compile("local x = 1\nlocal y = x\nreturn y"))).protos[1].code
 assert(#annotatedCode == #plainCode, "type annotations emitted runtime code")
-local erased = loadBlob(assert(Luae.compile("type function f(x: number): number\n    return x + 1\nend\nreturn 1")))
+local erased =
+    loadModuleChunk(assert(Luae.compile("type function f(x: number): number\n    return x + 1\nend\nreturn 1")))
 assert(erased.protos[1].code[1] % 256 == bytecode.OP.PREPVARARGS, "a type function emitted a proto")
 
 local function rejectsConstruct(source: string, name: string)
-    local blob, message = Luae.compile(source)
-    assert(blob == nil, name .. " compiled")
+    local chunk, message = Luae.compile(source)
+    assert(chunk == nil, name .. " compiled")
     assert(message:find(name, 1, true) ~= nil, name .. " was not named in: " .. tostring(message))
 end
 
@@ -240,13 +241,13 @@ local function outer(a)
 end
 return outer(2)(3)
 ]]
-local debugZeroModule = loadBlob(assert(Luae.compile(debugSource, { debugLevel = 0 })))
+local debugZeroModule = loadModuleChunk(assert(Luae.compile(debugSource, { debugLevel = 0 })))
 for _, proto in ipairs(debugZeroModule.protos) do
     assert(proto.lines == nil, "g0 emitted line info")
     assert(proto.debugName == nil, "g0 emitted a debug name")
     assert(proto.debugLocals == nil and proto.debugUpvalues == nil, "g0 emitted debug tables")
 end
-local debugOneModule = loadBlob(assert(Luae.compile(debugSource, { debugLevel = 1 })))
+local debugOneModule = loadModuleChunk(assert(Luae.compile(debugSource, { debugLevel = 1 })))
 for _, proto in ipairs(debugOneModule.protos) do
     assert(proto.lines ~= nil, "g1 omitted line info")
     assert(proto.debugLocals == nil and proto.debugUpvalues == nil, "g1 emitted debug tables")
@@ -255,7 +256,7 @@ assert(debugOneModule.protos[2].debugName == "outer", "g1 did not emit the funct
 assert(debugOneModule.protos[1].linedefined == 4, "g1 emitted the wrong defined line")
 assert(debugOneModule.protos[2].linedefined == 2, "g1 emitted the wrong defined line")
 assert(debugOneModule.protos[3].linedefined == 1, "g1 emitted the wrong defined line")
-local debugTwoModule = loadBlob(assert(Luae.compile(debugSource, { debugLevel = 2 })))
+local debugTwoModule = loadModuleChunk(assert(Luae.compile(debugSource, { debugLevel = 2 })))
 local outerProto = debugTwoModule.protos[2]
 local outerLocals = {}
 for _, entry in ipairs(outerProto.debugLocals or {}) do
@@ -290,8 +291,8 @@ do
     jumpBuilder:emitABC(bytecode.OP.RETURN, 0, 2, 0)
     jumpBuilder:addDebugLocal("x", 0, 1, jumpBuilder:emitLabel())
     jumpBuilder:endFunction(1)
-    local jumpBlob = jumpBuilder:finalize(functionId)
-    local jumpModule = loadBlob(jumpBlob)
+    local jumpChunk = jumpBuilder:finalize(functionId)
+    local jumpModule = loadModuleChunk(jumpChunk)
     local jumpProto = jumpModule.protos[1]
     local trampolines = 0
     for _, word in ipairs(jumpProto.code) do
@@ -302,7 +303,7 @@ do
     assert(trampolines == 1, "the long jump did not use a JUMPX trampoline")
     assert(jumpProto.debugLocals[1].startpc == 3, "the long jump did not remap a debug start")
     assert(jumpProto.debugLocals[1].endpc == #jumpProto.code, "the long jump did not remap a debug end")
-    local jumpScript = assert(newState():loadScript(jumpBlob))
+    local jumpScript = assert(newState():loadScript(jumpChunk))
     local jumpResults = table.pack(jumpScript:run())
     assert(jumpResults[1] == true and jumpResults[2] == nil, "the long jump did not run correctly")
 end
@@ -329,8 +330,8 @@ do
     jumpBuilder:patchJump(shortLabel, shortTarget)
     jumpBuilder:patchJump(longLabel, longTarget)
     jumpBuilder:endFunction(1)
-    local jumpBlob = jumpBuilder:finalize(functionId)
-    local jumpScript = assert(newState():loadScript(jumpBlob))
+    local jumpChunk = jumpBuilder:finalize(functionId)
+    local jumpScript = assert(newState():loadScript(jumpChunk))
     local jumpResults = table.pack(jumpScript:run())
     assert(jumpResults[1] == true and jumpResults[2] == nil, "the short jump was not repatched after expansion")
 end
@@ -351,13 +352,13 @@ do
     jumpBuilder:patchJump(jumpLabel, target)
     jumpBuilder:emitABC(bytecode.OP.RETURN, 0, 2, 0)
     jumpBuilder:endFunction(1)
-    local jumpBlob = jumpBuilder:finalize(functionId)
-    local backwardModule = loadBlob(jumpBlob)
+    local jumpChunk = jumpBuilder:finalize(functionId)
+    local backwardModule = loadModuleChunk(jumpChunk)
     assert(
         backwardModule.protos[1].code[#backwardModule.protos[1].code] % 256 == bytecode.OP.RETURN,
         "the backward jump chunk does not end with RETURN"
     )
-    local jumpScript = assert(newState():loadScript(jumpBlob))
+    local jumpScript = assert(newState():loadScript(jumpChunk))
     local jumpResults = table.pack(jumpScript:run())
     assert(jumpResults[1] == true and jumpResults[2] == true, "the backward long jump did not run correctly")
 end
@@ -382,8 +383,8 @@ end
 
 -- Exhaustion failures carry the failing source location and never emit a chunk.
 local function exhaustion(name: string, source: string, expectedLine: number, expectedText: string)
-    local blob, message = Luae.compile(source, { debugLevel = 2 })
-    assert(blob == nil, name .. " exhaustion compiled")
+    local chunk, message = Luae.compile(source, { debugLevel = 2 })
+    assert(chunk == nil, name .. " exhaustion compiled")
     local prefix = string.format("script:%d: ", expectedLine)
     assert(message:sub(1, #prefix) == prefix, name .. " error has no location: " .. tostring(message))
     assert(message:find(expectedText, 1, true) ~= nil, name .. " error is wrong: " .. tostring(message))
@@ -464,7 +465,7 @@ do
 end
 
 -- Emitted chunks carry no feedback, type info, inlinable cost or feedback opcodes.
-for _, proto in ipairs(loadBlob(assert(Luae.compile(typedSource))).protos) do
+for _, proto in ipairs(loadModuleChunk(assert(Luae.compile(typedSource))).protos) do
     assert(proto.typeInfoSize == 0, "a chunk carried type info")
     assert(proto.feedbackCount == 0, "a chunk carried feedback slots")
     assert(proto.flags % 16 < 8, "a chunk carried an inlinable cost")
