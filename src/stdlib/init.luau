@@ -874,6 +874,163 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         return { n = 0 }
     end
 
+    local debugLibrary = {}
+
+    local function frameAt(frames: { any }, level: number): any
+        local index = #frames - level
+        if index < 1 then
+            return nil
+        end
+        return frames[index]
+    end
+
+    local function describeFrame(frame: any): any
+        if frame.kind == "c" then
+            return {
+                source = "[C]",
+                line = -1,
+                name = frame.name or "",
+                nparams = 0,
+                vararg = true,
+                func = frame.closure,
+            }
+        end
+        local proto = frame.proto
+        return {
+            source = frame.source,
+            line = frame.line,
+            name = frame.name or "",
+            nparams = proto.numParams,
+            vararg = proto.isVararg,
+            func = frame.closure,
+        }
+    end
+
+    local function describeFunction(vm: any, value: any): any
+        local metadata = vm.closures[value]
+        if metadata ~= nil then
+            local proto = metadata.proto
+            return {
+                source = metadata.source,
+                line = proto.linedefined,
+                name = proto.debugName or "",
+                nparams = proto.numParams,
+                vararg = proto.isVararg,
+                func = value,
+            }
+        end
+        return {
+            source = "[C]",
+            line = -1,
+            name = vm.builtinNames[value] or "",
+            nparams = 0,
+            vararg = true,
+            func = value,
+        }
+    end
+
+    function debugLibrary.info(vm: any, args: any): { any }
+        local offset = 0
+        local info
+        if type(args[1]) == "thread" then
+            offset = 1
+            local level = toInteger(args[2])
+            if level == nil then
+                vm.raiseLibrary(errors.invalidArgument(2, "info", "function or level expected"))
+            end
+            if level < 0 then
+                vm.raiseLibrary(errors.invalidArgument(2, "info", "level can't be negative"))
+            end
+            local record = state.threads[args[1]]
+            local frame = if record ~= nil then frameAt(record.context.frames, level) else nil
+            if frame == nil then
+                return { n = 0 }
+            end
+            info = describeFrame(frame)
+        else
+            local level = toInteger(args[1])
+            if level ~= nil then
+                if level < 0 then
+                    vm.raiseLibrary(errors.invalidArgument(1, "info", "level can't be negative"))
+                end
+                local frame = frameAt(vm.frames, level)
+                if frame == nil then
+                    return { n = 0 }
+                end
+                info = describeFrame(frame)
+            elseif type(args[1]) == "function" then
+                info = describeFunction(vm, args[1])
+            else
+                vm.raiseLibrary(errors.invalidArgument(1, "info", "function or level expected"))
+            end
+        end
+
+        local options = checkString(vm, args, offset + 2, "info")
+        local results = { n = 0 }
+        local seen = {}
+        for index = 1, #options do
+            local option = options:sub(index, index)
+            if option >= "a" and option <= "z" then
+                if seen[option] then
+                    vm.raiseLibrary(errors.invalidArgument(offset + 2, "info", "duplicate option"))
+                end
+                seen[option] = true
+            end
+            if option == "s" then
+                results.n += 1
+                results[results.n] = info.source
+            elseif option == "l" then
+                results.n += 1
+                results[results.n] = info.line
+            elseif option == "n" then
+                results.n += 1
+                results[results.n] = info.name
+            elseif option == "f" then
+                results.n += 1
+                results[results.n] = info.func
+            elseif option == "a" then
+                results.n += 1
+                results[results.n] = info.nparams
+                results.n += 1
+                results[results.n] = info.vararg
+            else
+                vm.raiseLibrary(errors.invalidArgument(offset + 2, "info", "invalid option"))
+            end
+        end
+        return results
+    end
+
+    function debugLibrary.traceback(vm: any, args: any): { any }
+        local offset = 0
+        local frames = vm.frames
+        local defaultLevel = 1
+        if type(args[1]) == "thread" then
+            offset = 1
+            defaultLevel = 0
+            local record = state.threads[args[1]]
+            if record ~= nil then
+                frames = record.context.frames
+                if record == vm.vm.current then
+                    defaultLevel = 1
+                end
+            else
+                frames = {}
+            end
+        end
+        local message = nil
+        if args[offset + 1] ~= nil then
+            message = checkString(vm, args, offset + 1, "traceback")
+        end
+        local level = defaultLevel
+        if args[offset + 2] ~= nil then
+            level = checkInteger(vm, args, offset + 2, "traceback")
+        end
+        if level < 0 then
+            vm.raiseLibrary(errors.invalidArgument(offset + 2, "traceback", "level can't be negative"))
+        end
+        return { n = 1, [1] = errors.debugTraceback(frames, level, message) }
+    end
+
     local root = {
         print = printCallback,
         select = selectCallback,
@@ -898,6 +1055,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         table = tableLibrary,
         unpack = tableLibrary.unpack,
         coroutine = coroutineLibrary,
+        debug = debugLibrary,
     }
 
     return root, { { name = "", value = inextCallback } }
