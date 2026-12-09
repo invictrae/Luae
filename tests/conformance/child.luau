@@ -134,6 +134,12 @@ local function installVectorHelpers(metatable: any)
         check(b, 2)
         return vec.dot(a, b)
     end
+    local function cross(a: any, b: any): any
+        check(a, 1)
+        check(b, 2)
+        return vec.cross(a, b)
+    end
+    -- A vector namecall carries no method name, so the helpers are reached through __index and called with the object.
     metatable.__index = function(value: any, member: string): any
         if member == "Magnitude" then
             return vec.magnitude(value)
@@ -141,20 +147,10 @@ local function installVectorHelpers(metatable: any)
             return vec.normalize(value)
         elseif member == "Dot" then
             return dot
+        elseif member == "Cross" then
+            return cross
         end
         error(member .. " is not a valid member of vector", 0)
-    end
-    -- The VM passes the namecall method name first, and the vector dispatch ticket owns the final convention.
-    metatable.__namecall = function(name: string, value: any, ...: any): any
-        if name == "Dot" then
-            return dot(value, ...)
-        elseif name == "Cross" then
-            check(value, 1)
-            local other = ...
-            check(other, 2)
-            return vec.cross(value, other)
-        end
-        error(name .. " is not a valid method of vector", 0)
     end
 end
 

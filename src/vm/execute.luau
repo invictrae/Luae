@@ -13,30 +13,35 @@ local HARD_FRAMES = MAX_FRAMES + math.floor(MAX_FRAMES / 8)
 local ARITHMETIC = {
     [OP.ADD] = {
         name = "add",
+        vector = "add",
         apply = function(a: number, b: number): number
             return a + b
         end,
     },
     [OP.SUB] = {
         name = "sub",
+        vector = "sub",
         apply = function(a: number, b: number): number
             return a - b
         end,
     },
     [OP.MUL] = {
         name = "mul",
+        vector = "mul",
         apply = function(a: number, b: number): number
             return a * b
         end,
     },
     [OP.DIV] = {
         name = "div",
+        vector = "div",
         apply = function(a: number, b: number): number
             return a / b
         end,
     },
     [OP.IDIV] = {
         name = "idiv",
+        vector = "idiv",
         apply = function(a: number, b: number): number
             return math.floor(a / b)
         end,
@@ -150,11 +155,38 @@ local function tryBinary(context: any, left: any, right: any, event: string): (b
     return true, results[1]
 end
 
+local function numericScalar(value: any): boolean
+    if type(value) == "number" then
+        return true
+    end
+    return type(value) == "string" and tonumber(value) ~= nil
+end
+
+-- Upstream supports add/sub only between vectors, and mul/div/idiv with a number or numeric string on either side.
+local function vectorBinary(left: any, right: any, name: string): boolean
+    local leftVector = type(left) == "vector"
+    local rightVector = type(right) == "vector"
+    if name == "add" or name == "sub" then
+        return leftVector and rightVector
+    end
+    if leftVector and rightVector then
+        return true
+    end
+    if leftVector then
+        return numericScalar(right)
+    end
+    return rightVector and numericScalar(left)
+end
+
 local function arithmetic(context: any, left: any, right: any, operation: any): any
     local first = toNumber(left)
     local second = toNumber(right)
     if first ~= nil and second ~= nil then
         return operation.apply(first, second)
+    end
+    local vector = operation.vector
+    if vector ~= nil and vectorBinary(left, right, vector) then
+        return context.adapter.vector[vector](left, right)
     end
     local found, value = tryBinary(context, left, right, "__" .. operation.name)
     if found then
@@ -167,6 +199,9 @@ local function negate(context: any, value: any): any
     local number = toNumber(value)
     if number ~= nil then
         return -number
+    end
+    if type(value) == "vector" then
+        return context.adapter.vector.unm(value)
     end
     local found, result = tryBinary(context, value, value, "__unm")
     if found then
@@ -246,6 +281,17 @@ local function indexError(context: any, base: any, key: any): never
     raiseVm(context, errors.index(typeName(context, base), key, typeName(context, key)))
 end
 
+local function vectorAxis(key: any): string?
+    if type(key) ~= "string" or #key ~= 1 then
+        return nil
+    end
+    local axis = key:lower()
+    if axis == "x" or axis == "y" or axis == "z" then
+        return axis
+    end
+    return nil
+end
+
 local function getTable(context: any, base: any, key: any): any
     for _ = 1, MAXTAGLOOP do
         local tm
@@ -259,6 +305,12 @@ local function getTable(context: any, base: any, key: any): any
                 return nil
             end
         else
+            if type(base) == "vector" then
+                local axis = vectorAxis(key)
+                if axis ~= nil then
+                    return context.adapter.vector.component(base, axis)
+                end
+            end
             tm = metamethod(context, base, "__index")
             if tm == nil then
                 indexError(context, base, key)
@@ -322,6 +374,9 @@ local function lengthOf(context: any, value: any): number
     local valueType = type(value)
     if valueType == "string" then
         return #value
+    end
+    if valueType == "buffer" then
+        return context.adapter.buffer.len(value)
     end
     local tm = metamethod(context, value, "__len")
     if tm == nil then
