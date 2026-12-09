@@ -47,7 +47,6 @@ local function validateCode(
         local a = math.floor(word / 256) % 256
         local b = math.floor(word / 65536) % 256
         local c = math.floor(word / 16777216) % 256
-        if op ~= OP.PREPVARARGS and op ~= OP.CAPTURE and op ~= OP.JUMPX and a >= maxStack then
         if op ~= OP.PREPVARARGS and op ~= OP.CAPTURE and op ~= OP.JUMPX and not isFastcall(op) and a >= maxStack then
             invalid("register out of range")
         end
