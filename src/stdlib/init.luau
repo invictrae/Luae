@@ -1337,7 +1337,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
     end
 
     local mathLibrary = mathlib.create(adapter)
-    local bitLibrary = bitlib.create()
+    local bitLibrary = bitlib.create(adapter)
     local utf8Library = utf8lib.create(adapter, state)
 
     local root = {

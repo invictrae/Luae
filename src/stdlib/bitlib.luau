@@ -1,4 +1,4 @@
--- bit32 ported from lbitlib.cpp over the host bit primitives.
+-- bit32 ported from lbitlib.cpp over the adapter's bit primitives.
 local errors = require("../errors")
 
 local bitlib = {}
@@ -54,7 +54,9 @@ local function maskOf(width: number): number
     return 2 ^ width - 1
 end
 
-function bitlib.create(): any
+function bitlib.create(adapter: any): any
+    local bits = adapter.bit
+
     local function shift(value: number, count: number): number
         if count < 0 then
             count = -count
@@ -67,13 +69,13 @@ function bitlib.create(): any
         if count >= 32 then
             return 0
         end
-        return bit32.lshift(value, count)
+        return bits.lshift(value, count)
     end
 
-    local function andAux(_vm: any, args: any): number
+    local function andAll(args: any): number
         local result = ALLONES
         for index = 1, args.n do
-            result = bit32.band(result, args[index])
+            result = bits.band(result, args[index])
         end
         return result
     end
@@ -83,7 +85,7 @@ function bitlib.create(): any
         for index = 1, args.n do
             values[index] = checkUnsigned(vm, args, index, "band")
         end
-        return { n = 1, [1] = andAux(vm, values) }
+        return { n = 1, [1] = andAll(values) }
     end
 
     local function btestCallback(vm: any, args: any): { any }
@@ -91,13 +93,13 @@ function bitlib.create(): any
         for index = 1, args.n do
             values[index] = checkUnsigned(vm, args, index, "btest")
         end
-        return { n = 1, [1] = andAux(vm, values) ~= 0 }
+        return { n = 1, [1] = andAll(values) ~= 0 }
     end
 
     local function borCallback(vm: any, args: any): { any }
         local result = 0
         for index = 1, args.n do
-            result = bit32.bor(result, checkUnsigned(vm, args, index, "bor"))
+            result = bits.bor(result, checkUnsigned(vm, args, index, "bor"))
         end
         return { n = 1, [1] = result }
     end
@@ -105,13 +107,13 @@ function bitlib.create(): any
     local function bxorCallback(vm: any, args: any): { any }
         local result = 0
         for index = 1, args.n do
-            result = bit32.bxor(result, checkUnsigned(vm, args, index, "bxor"))
+            result = bits.bxor(result, checkUnsigned(vm, args, index, "bxor"))
         end
         return { n = 1, [1] = result }
     end
 
     local function bnotCallback(vm: any, args: any): { any }
-        return { n = 1, [1] = bit32.bnot(checkUnsigned(vm, args, 1, "bnot")) }
+        return { n = 1, [1] = bits.bnot(checkUnsigned(vm, args, 1, "bnot")) }
     end
 
     local function lshiftCallback(vm: any, args: any): { any }
@@ -129,13 +131,13 @@ function bitlib.create(): any
     local function arshiftCallback(vm: any, args: any): { any }
         local value = checkUnsigned(vm, args, 1, "arshift")
         local count = checkInteger(vm, args, 2, "arshift")
-        if count < 0 or bit32.band(value, 0x80000000) == 0 then
+        if count < 0 or bits.band(value, 0x80000000) == 0 then
             return { n = 1, [1] = shift(value, -count) }
         end
         if count >= 32 then
             return { n = 1, [1] = ALLONES }
         end
-        return { n = 1, [1] = bit32.bor(bit32.rshift(value, count), bit32.bnot(bit32.rshift(ALLONES, count))) }
+        return { n = 1, [1] = bits.bor(bits.rshift(value, count), bits.bnot(bits.rshift(ALLONES, count))) }
     end
 
     local function rotate(value: number, count: number): number
@@ -144,7 +146,7 @@ function bitlib.create(): any
         if count == 0 then
             return value
         end
-        return bit32.lrotate(value, count)
+        return bits.lrotate(value, count)
     end
 
     local function lrotateCallback(vm: any, args: any): { any }
@@ -180,7 +182,7 @@ function bitlib.create(): any
     local function extractCallback(vm: any, args: any): { any }
         local value = checkUnsigned(vm, args, 1, "extract")
         local field, width = fieldArgs(vm, args, 2, "extract")
-        return { n = 1, [1] = bit32.band(bit32.rshift(value, field), maskOf(width)) }
+        return { n = 1, [1] = bits.band(bits.rshift(value, field), maskOf(width)) }
     end
 
     local function replaceCallback(vm: any, args: any): { any }
@@ -188,15 +190,15 @@ function bitlib.create(): any
         local replacement = checkUnsigned(vm, args, 2, "replace")
         local field, width = fieldArgs(vm, args, 3, "replace")
         local mask = maskOf(width)
-        local cleared = bit32.band(value, bit32.bnot(bit32.lshift(mask, field)))
-        return { n = 1, [1] = bit32.bor(cleared, bit32.lshift(bit32.band(replacement, mask), field)) }
+        local cleared = bits.band(value, bits.bnot(bits.lshift(mask, field)))
+        return { n = 1, [1] = bits.bor(cleared, bits.lshift(bits.band(replacement, mask), field)) }
     end
 
     local function countlzCallback(vm: any, args: any): { any }
         local value = checkUnsigned(vm, args, 1, "countlz")
         local result = 32
         for index = 0, 31 do
-            if bit32.band(value, bit32.lshift(1, 31 - index)) ~= 0 then
+            if bits.band(value, bits.lshift(1, 31 - index)) ~= 0 then
                 result = index
                 break
             end
@@ -208,7 +210,7 @@ function bitlib.create(): any
         local value = checkUnsigned(vm, args, 1, "countrz")
         local result = 32
         for index = 0, 31 do
-            if bit32.band(value, bit32.lshift(1, index)) ~= 0 then
+            if bits.band(value, bits.lshift(1, index)) ~= 0 then
                 result = index
                 break
             end
@@ -217,7 +219,7 @@ function bitlib.create(): any
     end
 
     local function byteswapCallback(vm: any, args: any): { any }
-        return { n = 1, [1] = bit32.byteswap(checkUnsigned(vm, args, 1, "byteswap")) }
+        return { n = 1, [1] = bits.byteswap(checkUnsigned(vm, args, 1, "byteswap")) }
     end
 
     return {

@@ -5,7 +5,8 @@ local MULTIPLIER = { 32557, 19605, 62509, 22609 }
 local INCREMENT = 105
 local TWO32 = 4294967296
 
-function pcg32.create(): any
+function pcg32.create(adapter: any): any
+    local bits = adapter.bit
     local state = { 0, 0, 0, 0 }
     local product = { 0, 0, 0, 0 }
 
@@ -32,11 +33,11 @@ function pcg32.create(): any
         end
         state[1], state[2], state[3], state[4] = product[1], product[2], product[3], product[4]
 
-        local shiftedLow = bit32.bor(bit32.rshift(low, 18), bit32.lshift(high, 14))
-        local shiftedHigh = bit32.rshift(high, 18)
+        local shiftedLow = bits.bor(bits.rshift(low, 18), bits.lshift(high, 14))
+        local shiftedHigh = bits.rshift(high, 18)
         local xorshifted =
-            bit32.bor(bit32.rshift(bit32.bxor(shiftedLow, low), 27), bit32.lshift(bit32.bxor(shiftedHigh, high), 5))
-        return bit32.rrotate(xorshifted, bit32.rshift(high, 27))
+            bits.bor(bits.rshift(bits.bxor(shiftedLow, low), 27), bits.lshift(bits.bxor(shiftedHigh, high), 5))
+        return bits.rrotate(xorshifted, bits.rshift(high, 27))
     end
 
     local function seed(value: number)
