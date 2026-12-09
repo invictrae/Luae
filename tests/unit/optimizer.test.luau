@@ -191,6 +191,12 @@ return table.concat(values, "|")
     local oneError = select(2, run(errorSource, { optimizationLevel = 1 }))
     assert(zeroError ~= nil and oneError ~= nil, "the erroring script succeeded")
     assert(zeroError == oneError, "first error lines differ:\n" .. tostring(zeroError) .. "\n" .. tostring(oneError))
+
+    local indexSource = "return missing.field"
+    local zeroIndex = select(2, run(indexSource, { optimizationLevel = 0 }))
+    local oneIndex = select(2, run(indexSource, { optimizationLevel = 1 }))
+    assert(zeroIndex ~= nil and oneIndex ~= nil, "the indexing script succeeded")
+    assert(zeroIndex == oneIndex, "index error lines differ:\n" .. tostring(zeroIndex) .. "\n" .. tostring(oneIndex))
 end
 
 -- An environment made unsafe by setfenv takes the fallback path for GETIMPORT and FASTCALL.
