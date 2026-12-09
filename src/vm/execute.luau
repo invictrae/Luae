@@ -13,35 +13,30 @@ local HARD_FRAMES = MAX_FRAMES + math.floor(MAX_FRAMES / 8)
 local ARITHMETIC = {
     [OP.ADD] = {
         name = "add",
-        vector = "add",
         apply = function(a: number, b: number): number
             return a + b
         end,
     },
     [OP.SUB] = {
         name = "sub",
-        vector = "sub",
         apply = function(a: number, b: number): number
             return a - b
         end,
     },
     [OP.MUL] = {
         name = "mul",
-        vector = "mul",
         apply = function(a: number, b: number): number
             return a * b
         end,
     },
     [OP.DIV] = {
         name = "div",
-        vector = "div",
         apply = function(a: number, b: number): number
             return a / b
         end,
     },
     [OP.IDIV] = {
         name = "idiv",
-        vector = "idiv",
         apply = function(a: number, b: number): number
             return math.floor(a / b)
         end,
@@ -162,6 +157,14 @@ local function numericScalar(value: any): boolean
     return type(value) == "string" and tonumber(value) ~= nil
 end
 
+local VECTOR_OPS = {
+    add = true,
+    sub = true,
+    mul = true,
+    div = true,
+    idiv = true,
+}
+
 -- Upstream supports add/sub only between vectors, and mul/div/idiv with a number or numeric string on either side.
 local function vectorBinary(left: any, right: any, name: string): boolean
     local leftVector = type(left) == "vector"
@@ -184,15 +187,15 @@ local function arithmetic(context: any, left: any, right: any, operation: any): 
     if first ~= nil and second ~= nil then
         return operation.apply(first, second)
     end
-    local vector = operation.vector
-    if vector ~= nil and vectorBinary(left, right, vector) then
-        return context.adapter.vector[vector](left, right)
+    local name = operation.name
+    if VECTOR_OPS[name] and vectorBinary(left, right, name) then
+        return context.adapter.vector[name](left, right)
     end
-    local found, value = tryBinary(context, left, right, "__" .. operation.name)
+    local found, value = tryBinary(context, left, right, "__" .. name)
     if found then
         return value
     end
-    raiseVm(context, errors.arithmetic(operation.name, typeName(context, left), typeName(context, right)))
+    raiseVm(context, errors.arithmetic(name, typeName(context, left), typeName(context, right)))
 end
 
 local function negate(context: any, value: any): any

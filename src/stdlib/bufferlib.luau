@@ -1,4 +1,4 @@
--- The buffer library: host byte storage behind our own argument and bounds checks.
+-- The buffer library keeps host byte storage behind our own argument and bounds checks.
 local errors = require("../errors")
 
 local bufferlib = {}
@@ -145,7 +145,8 @@ function bufferlib.create(adapter: any): any
             vm.raiseLibrary(errors.invalidArgument(1, "create", "size"))
         end
         if size > MAX_BUFFER_SIZE then
-            vm.raiseLibrary("memory allocation error: buffer too big (exceeds maximum of 1073741824 bytes)")
+            local detail = string.format("buffer too big (exceeds maximum of %d bytes)", MAX_BUFFER_SIZE)
+            vm.raiseLibrary("memory allocation error: " .. detail)
         end
         return { n = 1, [1] = host.create(size) }
     end
