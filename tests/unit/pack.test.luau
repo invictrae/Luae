@@ -205,6 +205,20 @@ expectOutput(
     "result limits and argument skipping"
 )
 
+expectOutput(
+    "print(string.pack('b\\0garbage', 1) == '\\1')\n"
+        .. "print(string.packsize('\\0i4'), string.packsize('i4\\0z'))\n"
+        .. "print(string.unpack('\\0i4', 'abcd'))\n"
+        .. "print(pcall(string.pack, 'X\\0i4', 1))\n"
+        .. "print(pcall(string.unpack, '\\0z', 'abc'))\n",
+    "true\n"
+        .. "0\t4\n"
+        .. "1\n"
+        .. "false\tinvalid argument #1 to 'pack' (invalid next option for option 'X')\n"
+        .. "true\t1\n",
+    "NUL-terminated formats"
+)
+
 expectError("string.pack('i0', 0)", "case:1: integral size (0) out of limits [1,16]", "integral size zero")
 expectError("string.pack('i17', 0)", "case:1: integral size (17) out of limits [1,16]", "integral size seventeen")
 expectError("string.pack('!17', 0)", "case:1: integral size (17) out of limits [1,16]", "alignment out of limits")
