@@ -456,7 +456,14 @@ local function findPlain(subject: string, init: number, patternText: string): nu
     return nil
 end
 
-local function findAux(vm: any, find: boolean, subject: string, source: string, init: number, plain: boolean): { any }
+local function findAux(
+    vm: any,
+    find: boolean,
+    subject: string,
+    patternText: string,
+    init: number,
+    plain: boolean
+): { any }
     if init < 0 then
         init += #subject + 1
     end
