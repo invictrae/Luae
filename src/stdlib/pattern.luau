@@ -83,7 +83,7 @@ local function matchClass(c: number, cl: number): boolean
     return if isLower(cl) then result else not result
 end
 
-local function createState(vm: any, subject: string, source: string): any
+local function createMatcher(vm: any, subject: string, patternText: string): any
     local adapter = vm.adapter
     return {
         vm = vm,
@@ -91,9 +91,9 @@ local function createState(vm: any, subject: string, source: string): any
         sub = adapter.string.sub,
         tostring = adapter.number.tostring,
         subject = subject,
-        source = source,
+        patternText = patternText,
         srcLen = #subject,
-        patLen = #source,
+        patLen = #patternText,
         level = 0,
         captures = {},
         depth = MAX_DEPTH,
@@ -105,7 +105,7 @@ local function raise(ms: any, body: string): never
 end
 
 local function patternByte(ms: any, index: number): number
-    return ms.byte(ms.source, index) or 0
+    return ms.byte(ms.patternText, index) or 0
 end
 
 local function subjectByte(ms: any, index: number): number
@@ -433,23 +433,23 @@ local function pushCaptures(ms: any, s: number?, e: number?): { any }
     return results
 end
 
-local function hasNoSpecials(source: string): boolean
-    for index = 1, #source do
-        if SPECIAL_BYTES[source:byte(index)] then
+local function hasNoSpecials(patternText: string): boolean
+    for index = 1, #patternText do
+        if SPECIAL_BYTES[patternText:byte(index)] then
             return false
         end
     end
     return true
 end
 
-local function findPlain(subject: string, init: number, source: string): number?
-    local length = #source
+local function findPlain(subject: string, init: number, patternText: string): number?
+    local length = #patternText
     if length == 0 then
         return init
     end
     local last = #subject - length + 1
     for index = init, last do
-        if subject:sub(index, index + length - 1) == source then
+        if subject:sub(index, index + length - 1) == patternText then
             return index
         end
     end
@@ -466,14 +466,14 @@ local function findAux(vm: any, find: boolean, subject: string, source: string, 
     if init > #subject + 1 then
         return { n = 1, [1] = nil }
     end
-    if find and (plain or hasNoSpecials(source)) then
-        local found = findPlain(subject, init, source)
+    if find and (plain or hasNoSpecials(patternText)) then
+        local found = findPlain(subject, init, patternText)
         if found == nil then
             return { n = 1, [1] = nil }
         end
-        return { n = 2, [1] = found, [2] = found + #source - 1 }
+        return { n = 2, [1] = found, [2] = found + #patternText - 1 }
     end
-    local ms = createState(vm, subject, source)
+    local ms = createMatcher(vm, subject, patternText)
     local p = 1
     local anchor = false
     if patternByte(ms, 1) == 94 then
@@ -504,19 +504,19 @@ local function findAux(vm: any, find: boolean, subject: string, source: string, 
     return { n = 1, [1] = nil }
 end
 
-function pattern.find(vm: any, subject: string, source: string, init: number, plain: boolean): { any }
-    return findAux(vm, true, subject, source, init, plain)
+function pattern.find(vm: any, subject: string, patternText: string, init: number, plain: boolean): { any }
+    return findAux(vm, true, subject, patternText, init, plain)
 end
 
-function pattern.match(vm: any, subject: string, source: string, init: number): { any }
-    return findAux(vm, false, subject, source, init, false)
+function pattern.match(vm: any, subject: string, patternText: string, init: number): { any }
+    return findAux(vm, false, subject, patternText, init, false)
 end
 
 -- The iterator keeps its own zero-based offset, like the upvalue gmatch_aux reads.
-function pattern.gmatch(subject: string, source: string): any
+function pattern.gmatch(subject: string, patternText: string): any
     local position = 0
     return function(context: any): { any }
-        local ms = createState(context, subject, source)
+        local ms = createMatcher(context, subject, patternText)
         local s = position + 1
         while s <= ms.srcLen + 1 do
             resetMatch(ms)
@@ -600,8 +600,8 @@ local function appendValue(ms: any, out: { string }, s: number, e: number, repla
     end
 end
 
-function pattern.gsub(vm: any, subject: string, source: string, replacement: any, max: number): { any }
-    local ms = createState(vm, subject, source)
+function pattern.gsub(vm: any, subject: string, patternText: string, replacement: any, max: number): { any }
+    local ms = createMatcher(vm, subject, patternText)
     local out = {}
     local p = 1
     local anchor = false

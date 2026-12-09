@@ -370,36 +370,36 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
 
     local function stringFindCallback(vm: any, args: any): { any }
         local subject = checkString(vm, args, 1, "find")
-        local source = checkString(vm, args, 2, "find")
+        local patternText = checkString(vm, args, 2, "find")
         local init = optInteger(vm, args, 3, "find", 1)
-        return patternEngine.find(vm, subject, source, init, args[4] ~= nil and args[4] ~= false)
+        return patternEngine.find(vm, subject, patternText, init, args[4] ~= nil and args[4] ~= false)
     end
 
     local function stringMatchCallback(vm: any, args: any): { any }
         local subject = checkString(vm, args, 1, "match")
-        local source = checkString(vm, args, 2, "match")
+        local patternText = checkString(vm, args, 2, "match")
         local init = optInteger(vm, args, 3, "match", 1)
-        return patternEngine.match(vm, subject, source, init)
+        return patternEngine.match(vm, subject, patternText, init)
     end
 
     local function stringGmatchCallback(vm: any, args: any): { any }
         local subject = checkString(vm, args, 1, "gmatch")
-        local source = checkString(vm, args, 2, "gmatch")
-        local iterator = patternEngine.gmatch(subject, source)
+        local patternText = checkString(vm, args, 2, "gmatch")
+        local iterator = patternEngine.gmatch(subject, patternText)
         state.builtinNames[iterator] = ""
         return { n = 1, [1] = iterator }
     end
 
     local function stringGsubCallback(vm: any, args: any): { any }
         local subject = checkString(vm, args, 1, "gsub")
-        local source = checkString(vm, args, 2, "gsub")
+        local patternText = checkString(vm, args, 2, "gsub")
         local replacement = args[3]
         local max = optInteger(vm, args, 4, "gsub", #subject + 1)
         local kind = type(replacement)
         if kind ~= "number" and kind ~= "string" and kind ~= "function" and kind ~= "table" then
             vm.raiseLibrary(errors.invalidArgumentType(3, "gsub", "string/function/table", vm.typeName(replacement)))
         end
-        return patternEngine.gsub(vm, subject, source, replacement, max)
+        return patternEngine.gsub(vm, subject, patternText, replacement, max)
     end
 
     local function stringLenCallback(vm: any, args: any): { any }
