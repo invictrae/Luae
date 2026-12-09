@@ -800,6 +800,9 @@ local function createContext(vm: any, environment: any, chunkName: string): any
     context.getMetamethod = function(value: any, name: string): any
         return metamethod(context, value, name)
     end
+    context.frameEnvironment = function(frame: any): any
+        return frameEnvironment(context, frame)
+    end
     context.index = function(base: any, key: any): any
         return getTable(context, base, key)
     end
