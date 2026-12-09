@@ -245,9 +245,6 @@ local function parseSuffixes(expr: ast.Expr, allowNewlineCall: boolean?): ast.Ex
             local callee = ast.indexName(expr, name.value, name.line, expr.line)
             expr = ast.call(callee, parseSuffixArguments(), expr.line, true)
             expr.endLine = tokens[position - 1].line
-        elseif token.kind == "symbol" and token.value == "::" then
-            advance()
-            parseType()
         elseif token.kind == "symbol" and token.value == "<" and peek(1).kind == "symbol" and peek(1).value == "<" then
             advance()
             parseTypeParams()
@@ -291,7 +288,6 @@ local function parseSimpleExpr(): ast.Expr
     elseif token.kind == "attribute" or token.kind == "attributeOpen" then
         parseAttributes()
         expectKeyword("function")
-        advance()
         return parseFunctionBody(false, nil, token.line)
     elseif token.kind == "keyword" then
         if token.value == "nil" then
@@ -371,10 +367,14 @@ end
 function parseSuffixedExpr(allowNewlineCall: boolean?): ast.Expr
     local expr = parseSimpleExpr()
     local kind = expr.kind
-    if kind ~= "Local" and kind ~= "Global" and kind ~= "Group" then
-        return expr
+    if kind == "Local" or kind == "Global" or kind == "Group" then
+        expr = parseSuffixes(expr, allowNewlineCall)
     end
-    return parseSuffixes(expr, allowNewlineCall)
+    while checkSymbol("::") do
+        advance()
+        parseType()
+    end
+    return expr
 end
 
 local function isBlockEnd(token: any, terminators: { [string]: boolean }): boolean
@@ -1098,7 +1098,6 @@ local function parseAttributeStatement(): ast.Stat
     if token.kind == "name" and token.value == "const" then
         local follower = peek(1)
         if follower.kind == "keyword" and follower.value == "function" then
-            advance()
             return parseLocalStatement(true)
         end
     end
@@ -1160,7 +1159,6 @@ function parseStatement(): ast.Stat
             end
         elseif token.value == "const" then
             if follower.kind == "name" or (follower.kind == "keyword" and follower.value == "function") then
-                advance()
                 return parseLocalStatement(true)
             end
         elseif
