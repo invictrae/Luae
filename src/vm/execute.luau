@@ -490,13 +490,14 @@ local function checkStack(context: any)
     end
 end
 
-local function pushCFrame(context: any, name: string?): any
+local function pushCFrame(context: any, name: string?, closure: any): any
     checkStack(context)
     local frame = {
         kind = "c",
         source = "[C]",
         line = -1,
         name = name,
+        closure = closure,
     }
     context.frames[#context.frames + 1] = frame
     return frame
@@ -630,7 +631,7 @@ local function invokeHostValue(context: any, callee: any, args: any): any
         end
     end
     local name = context.builtinNames[callee]
-    pushCFrame(context, name)
+    pushCFrame(context, name, callee)
     local results
     if name ~= nil then
         results = callee(context, args)
