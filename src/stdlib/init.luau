@@ -1,6 +1,9 @@
+local bitlib = require("./stdlib/bitlib")
 local errors = require("./errors")
+local mathlib = require("./stdlib/mathlib")
 local packEngine = require("./stdlib/pack")
 local patternEngine = require("./stdlib/pattern")
+local utf8lib = require("./stdlib/utf8lib")
 
 local stdlib = {}
 
@@ -1333,17 +1336,9 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         return { n = 1, [1] = errors.debugTraceback(frames, level, message) }
     end
 
-    local function mathFunction(name: string): any
-        return function(vm: any, args: any): { any }
-            return { n = 1, [1] = adapter.math[name](checkNumber(vm, args, 1, name)) }
-        end
-    end
-
-    -- shortcut: only the math functions the debug case reads, complete with the math library ticket.
-    local mathLibrary = {
-        cos = mathFunction("cos"),
-        sqrt = mathFunction("sqrt"),
-    }
+    local mathLibrary = mathlib.create(adapter)
+    local bitLibrary = bitlib.create()
+    local utf8Library = utf8lib.create(adapter, state)
 
     local root = {
         print = printCallback,
@@ -1366,12 +1361,14 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         newproxy = newproxyCallback,
         type = typeCallback,
         typeof = typeofCallback,
+        bit32 = bitLibrary,
         math = mathLibrary,
         string = stringLibrary,
         table = tableLibrary,
         unpack = tableLibrary.unpack,
         coroutine = coroutineLibrary,
         debug = debugLibrary,
+        utf8 = utf8Library,
     }
 
     return root, { { name = "", value = inextCallback } }
