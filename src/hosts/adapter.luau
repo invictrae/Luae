@@ -2,7 +2,7 @@ local adapter = {}
 
 local REQUIRED = {
     { "raw", { "get", "set", "len", "next", "create", "freeze", "isfrozen", "clear", "clone" } },
-    { "string", { "byte", "char", "sub", "len", "rep", "lower", "upper", "reverse" } },
+    { "string", { "byte", "char", "sub", "len", "rep", "lower", "upper", "reverse", "find" } },
     { "number", { "tonumber", "tostring" } },
     { "format", { "format" } },
     {
