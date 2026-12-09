@@ -1,4 +1,4 @@
--- Safe-environment tracking by table identity: a table is safe only while it is in the map.
+-- Track safe environments by table identity, where a table is safe only while it is in the map.
 local environments = {}
 
 local safe = setmetatable({}, { __mode = "k" })

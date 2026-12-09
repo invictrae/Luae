@@ -64,7 +64,7 @@ return sameG, fallthrough, z, x
     assert(rawget(script.environment, "z") == nil, "setfenv copied writes into the proxy")
 end
 
--- Level forms: the calling frame, level 0, builtins and the thread form.
+-- Level forms cover the calling frame, level 0, builtins and the thread form.
 do
     local _, _, results = runScript([[
 local proxy = getfenv()
@@ -156,7 +156,7 @@ return bad, message, plain(), chunk(), getfenv(chunk) == getfenv(0), getfenv(chu
     assert(results[8] == '[string "return marker"]', tostring(results[8]))
 end
 
--- Only loadstring exists; the file and module surfaces are absent.
+-- Only loadstring exists. The file and module surfaces are absent.
 do
     local _, _, results = runScript([[
 return load, loadfile, dofile, require, io, package

@@ -369,8 +369,16 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         return { n = 1, [1] = vm.mirror:newProxy(flag == true) }
     end
 
+    local function frameAt(frames: { any }, level: number): any
+        local index = #frames - level
+        if index < 1 then
+            return nil
+        end
+        return frames[index]
+    end
+
     local function frameAtLevel(context: any, level: number, name: string): any
-        local frame = context.frames[#context.frames - level]
+        local frame = frameAt(context.frames, level)
         if frame == nil then
             context.raiseLibrary(errors.invalidArgument(1, name, "invalid level"))
         end
@@ -381,11 +389,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         local target = args[1]
         local environment
         if type(target) == "function" then
-            local metadata = context.closures[target]
-            environment = context.environment
-            if metadata ~= nil and metadata.environment ~= nil then
-                environment = metadata.environment
-            end
+            environment = context.closureEnvironment(target) or context.environment
         else
             local level = 1
             if target ~= nil then
@@ -1263,14 +1267,6 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
     end
 
     local debugLibrary = {}
-
-    local function frameAt(frames: { any }, level: number): any
-        local index = #frames - level
-        if index < 1 then
-            return nil
-        end
-        return frames[index]
-    end
 
     local function describe(
         source: string,

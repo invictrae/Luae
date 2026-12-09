@@ -76,22 +76,23 @@ function state.createState(adapterRecord: any, options: any): any
         current = nil,
     }
     vm.coroutine = thread.install()
-    -- loadstring compiles with the state defaults and runs the chunk on the calling thread.
-    vm.loadString = function(context: any, source: string, chunkName: string?): (any?, string?)
-        environments.markUnsafe(context.environment)
-        local name = chunkName or source
-        local shortSource = errors.shortSource(name)
+    local function loadSource(source: any, shortSource: string): (any?, string?)
         local blob, message = compiler.compile(source, settings.compileOptions, shortSource)
         if blob == nil then
             return nil, message
         end
-        local module, loadMessage = loader.load(blob)
+        return loader.load(blob)
+    end
+    -- loadstring compiles with the state defaults and runs the chunk on the calling thread.
+    vm.loadString = function(context: any, source: string, chunkName: string?): (any?, string?)
+        environments.markUnsafe(context.environment)
+        local shortSource = errors.shortSource(chunkName or source)
+        local module, message = loadSource(source, shortSource)
         if module == nil then
-            return nil, loadMessage
+            return nil, message
         end
-        local environment = context.environment
         local proto = module.protos[module.main + 1]
-        return execute.makeClosure(context, proto, {}, shortSource, environment)
+        return execute.makeClosure(context, proto, {}, shortSource, context.environment)
     end
     local root, auxiliary = sandbox.createRoot(vm)
     collectBuiltinNames(root, vm.builtinNames, { [root] = true })
@@ -125,13 +126,9 @@ function state.createState(adapterRecord: any, options: any): any
         local scriptSettings = validateScriptOptions(scriptOptions)
         local environment = prepareEnvironment(scriptSettings)
         local chunkName = scriptSettings.chunkName or "=script"
-        local blob, message = compiler.compile(source, settings.compileOptions, errors.shortSource(chunkName))
-        if blob == nil then
-            return nil, message
-        end
-        local module, loadMessage = loader.load(blob)
+        local module, message = loadSource(source, errors.shortSource(chunkName))
         if module == nil then
-            return nil, loadMessage
+            return nil, message
         end
         return scriptModule.new(vm, module, environment, chunkName)
     end
