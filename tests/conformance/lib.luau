@@ -83,6 +83,61 @@ local function addFiles(target: { [string]: boolean }, list: { any }, field: str
     end
 end
 
+-- The pinned loader smoke; a case leaves it only through a recorded host blob exclusion.
+local hostBlobPinned = {
+    "assert.luau",
+    "attrib.luau",
+    "bitwise.luau",
+    "clear.luau",
+    "explicit_type_instantiations.luau",
+    "ifelseexpr.luau",
+    "move.luau",
+    "stringinterp.luau",
+    "tpack.luau",
+    "vector_library.luau",
+}
+
+function lib.hostBlobProblems(manifest: any): { string }
+    local problems = {}
+    local included = {}
+    for _, case in manifest.included do
+        included[case.file] = true
+    end
+    local allowed = {}
+    for _, file in manifest.hostBlob do
+        if allowed[file] then
+            table.insert(problems, file .. " appears twice in the host blob allowlist")
+        end
+        if not included[file] then
+            table.insert(problems, file .. " is in the host blob allowlist but not included")
+        end
+        allowed[file] = true
+    end
+    local excluded = {}
+    for _, exclusion in manifest.hostBlobExcluded or {} do
+        local file = exclusion.file
+        if excluded[file] then
+            table.insert(problems, file .. " appears twice in the host blob exclusions")
+        end
+        if allowed[file] then
+            table.insert(problems, file .. " is both allowlisted and excluded from the host blob")
+        end
+        if not included[file] then
+            table.insert(problems, file .. " is excluded from the host blob but not included")
+        end
+        if type(exclusion.reason) ~= "string" or exclusion.reason == "" then
+            table.insert(problems, file .. " is excluded from the host blob without a written reason")
+        end
+        excluded[file] = true
+    end
+    for _, file in hostBlobPinned do
+        if not allowed[file] and not excluded[file] then
+            table.insert(problems, file .. " left the host blob allowlist without a written reason")
+        end
+    end
+    return problems
+end
+
 function lib.validate(manifest: any)
     local included = {}
     addFiles(included, manifest.included, "file", "included")
@@ -124,16 +179,11 @@ function lib.validate(manifest: any)
     then
         lib.fail("the single XFAIL must pin basic.luau:324 assertion failed! to table-layout")
     end
-    if #manifest.hostBlob ~= 10 then
-        lib.fail(string.format("expected 10 host blob cases, got %d", #manifest.hostBlob))
+    for _, problem in lib.hostBlobProblems(manifest) do
+        lib.fail(problem)
     end
     if #manifest.gatingO2 ~= 2 then
         lib.fail(string.format("expected 2 gating O2 cases, got %d", #manifest.gatingO2))
-    end
-    for _, file in manifest.hostBlob do
-        if not included[file] then
-            lib.fail(file .. " is in the host blob allowlist but not included")
-        end
     end
     for _, file in manifest.gatingO2 do
         if not included[file] then
@@ -317,7 +367,7 @@ end
 
 function lib.parseChild(result: any): any
     if result.startError ~= nil then
-        return { status = "FAIL", line = "-", message = result.startError }
+        return { status = "FAIL", line = "-", message = result.startError, crash = true }
     end
     if result.timedOut then
         return { status = "TIMEOUT", line = "-", message = "timed out" }
@@ -329,6 +379,7 @@ function lib.parseChild(result: any): any
                     status = "FAIL",
                     line = "-",
                     message = string.format("child exited with code %d after reporting PASS", result.code),
+                    crash = true,
                 }
             end
             return { status = "PASS", line = "-", message = "-", output = result.stderr }
@@ -350,7 +401,14 @@ function lib.parseChild(result: any): any
         end
     end
     local message = lib.firstLine(result.stderr) or lib.firstLine(result.stdout) or "child produced no record"
-    return { status = "FAIL", line = "-", message = message, output = result.stderr }
+    return { status = "FAIL", line = "-", message = message, output = result.stderr, crash = true }
+end
+
+function lib.hostFailure(result: any): any
+    if result.crash then
+        result.message = "host crash: " .. result.message
+    end
+    return result
 end
 
 function lib.xfailKey(file: string, level: string): string
