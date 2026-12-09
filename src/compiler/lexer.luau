@@ -64,6 +64,7 @@ local SYMBOLS = {
     ["|"] = true,
     ["&"] = true,
     ["?"] = true,
+    ["->"] = true,
 }
 
 local ESCAPES = {
