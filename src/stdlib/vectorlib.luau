@@ -1,4 +1,4 @@
--- The vector library over the host vector natives; every member is a C-like builtin.
+-- vector library on the host primitive floor: members are builtins, plus two constant vectors
 local errors = require("../errors")
 
 local vectorlib = {}
