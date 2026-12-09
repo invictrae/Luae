@@ -608,7 +608,7 @@ function Codegen:constantTruth(node: any): boolean?
     elseif kind == "Number" or kind == "String" then
         return true
     elseif kind == "Group" then
-        return self.constantTruth(node.expr)
+        return self:constantTruth(node.expr)
     end
     return nil
 end
