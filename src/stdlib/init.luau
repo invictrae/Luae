@@ -5,6 +5,9 @@ local stdlib = {}
 local MAX_TABLE_SIZE = 67108864
 local MAX_UNPACK_RESULTS = 8000
 local INT_MAX = 2147483647
+local MAX_STRING_SIZE = 1073741824
+local MAX_CSTACK = 8000
+local FORMAT_FLAGS = "-+ #0"
 
 local function toInteger(value: any): number?
     local number = tonumber(value)
@@ -377,9 +380,267 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         return { n = 1, [1] = nil }
     end
 
+    local function stringLenCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "len")
+        return { n = 1, [1] = adapter.string.len(subject) }
+    end
+
+    local function stringSubCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "sub")
+        local first = checkInteger(vm, args, 2, "sub")
+        local last = optInteger(vm, args, 3, "sub", -1)
+        return { n = 1, [1] = adapter.string.sub(subject, first, last) }
+    end
+
+    local function stringReverseCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "reverse")
+        return { n = 1, [1] = adapter.string.reverse(subject) }
+    end
+
+    local function stringLowerCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "lower")
+        return { n = 1, [1] = adapter.string.lower(subject) }
+    end
+
+    local function stringUpperCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "upper")
+        return { n = 1, [1] = adapter.string.upper(subject) }
+    end
+
+    local function stringRepCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "rep")
+        local count = checkInteger(vm, args, 2, "rep")
+        if count <= 0 then
+            return { n = 1, [1] = "" }
+        end
+        if #subject > math.floor(MAX_STRING_SIZE / count) then
+            vm.raiseLibrary("resulting string too large")
+        end
+        return { n = 1, [1] = adapter.string.rep(subject, count) }
+    end
+
+    local function stringByteCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "byte")
+        local length = #subject
+        local first = optInteger(vm, args, 2, "byte", 1)
+        if first < 0 then
+            first += length + 1
+        end
+        local last = first
+        if args[3] ~= nil then
+            last = checkInteger(vm, args, 3, "byte")
+            if last < 0 then
+                last += length + 1
+            end
+        end
+        if first <= 0 then
+            first = 1
+        end
+        if last > length then
+            last = length
+        end
+        if first > last then
+            return { n = 0 }
+        end
+        local count = last - first + 1
+        if count > MAX_CSTACK or count + args.n > MAX_CSTACK then
+            vm.raiseLibrary("stack overflow (string slice too long)")
+        end
+        return table.pack(adapter.string.byte(subject, first, last))
+    end
+
+    local function stringCharCallback(vm: any, args: any): { any }
+        for index = 1, args.n do
+            local value = checkInteger(vm, args, index, "char")
+            if value < 0 or value > 255 then
+                vm.raiseLibrary(errors.invalidArgument(index, "char", "invalid value"))
+            end
+        end
+        return { n = 1, [1] = adapter.string.char(table.unpack(args, 1, args.n)) }
+    end
+
+    local function checkFormatNumber(vm: any, args: any, index: number)
+        if tonumber(args[index]) == nil then
+            vm.raiseLibrary(errors.invalidArgumentType(index, "format", "number", vm.typeName(args[index])))
+        end
+    end
+
+    local function checkFormatString(vm: any, args: any, index: number)
+        local value = args[index]
+        if type(value) ~= "string" and tonumber(value) == nil then
+            vm.raiseLibrary(errors.invalidArgumentType(index, "format", "string", vm.typeName(value)))
+        end
+    end
+
+    local function formatCallback(vm: any, args: any): { any }
+        if args.n < 1 then
+            vm.raiseLibrary(errors.missingArgumentExpected(1, "format", "string"))
+        end
+        local formatText = checkString(vm, args, 1, "format")
+        local values = { n = args.n, [1] = formatText }
+        for index = 2, args.n do
+            values[index] = args[index]
+        end
+        local output = {}
+        local length = #formatText
+        local position = 1
+        local argument = 2
+        while position <= length do
+            local percent = formatText:find("%", position, true)
+            if percent == nil then
+                output[#output + 1] = formatText:sub(position)
+                break
+            end
+            if percent > position then
+                output[#output + 1] = formatText:sub(position, percent - 1)
+            end
+            position = percent + 1
+            if position > length then
+                if argument > args.n then
+                    vm.raiseLibrary(errors.missingArgument(argument))
+                end
+                vm.raiseLibrary("invalid option '%\0' to 'format'")
+            end
+            local indicator = formatText:sub(position, position)
+            if indicator == "%" then
+                output[#output + 1] = "%%"
+                position += 1
+            else
+                if argument > args.n then
+                    vm.raiseLibrary(errors.missingArgument(argument))
+                end
+                if indicator == "*" then
+                    values[argument] = toText(vm, args[argument])
+                    output[#output + 1] = "%s"
+                    argument += 1
+                    position += 1
+                else
+                    local flags = 0
+                    while position <= length and FORMAT_FLAGS:find(formatText:sub(position, position), 1, true) do
+                        flags += 1
+                        position += 1
+                    end
+                    if flags >= 6 then
+                        vm.raiseLibrary("invalid format (repeated flags)")
+                    end
+                    local digits = 0
+                    while digits < 2 and position <= length and formatText:sub(position, position):match("%d") do
+                        digits += 1
+                        position += 1
+                    end
+                    if position <= length and formatText:sub(position, position):match("%d") then
+                        vm.raiseLibrary("invalid format (width or precision too long)")
+                    end
+                    if position <= length and formatText:sub(position, position) == "." then
+                        position += 1
+                        digits = 0
+                        while digits < 2 and position <= length and formatText:sub(position, position):match("%d") do
+                            digits += 1
+                            position += 1
+                        end
+                        if position <= length and formatText:sub(position, position):match("%d") then
+                            vm.raiseLibrary("invalid format (width or precision too long)")
+                        end
+                    end
+                    if position > length then
+                        vm.raiseLibrary("invalid option '%\0' to 'format'")
+                    end
+                    indicator = formatText:sub(position, position)
+                    if indicator == "*" then
+                        vm.raiseLibrary("'%*' does not take a form")
+                    elseif
+                        indicator == "c"
+                        or indicator == "d"
+                        or indicator == "i"
+                        or indicator == "o"
+                        or indicator == "u"
+                        or indicator == "x"
+                        or indicator == "X"
+                        or indicator == "e"
+                        or indicator == "E"
+                        or indicator == "f"
+                        or indicator == "g"
+                        or indicator == "G"
+                    then
+                        checkFormatNumber(vm, args, argument)
+                    elseif indicator == "q" or indicator == "s" then
+                        checkFormatString(vm, args, argument)
+                    else
+                        vm.raiseLibrary(string.format("invalid option '%%%s' to 'format'", indicator))
+                    end
+                    output[#output + 1] = formatText:sub(percent, position)
+                    argument += 1
+                    position += 1
+                end
+            end
+        end
+        return { n = 1, [1] = adapter.format.format(table.unpack(values, 1, values.n)) }
+    end
+
+    local function stringSplitCallback(vm: any, args: any): { any }
+        local subject = checkString(vm, args, 1, "split")
+        local separator = ","
+        if args[2] ~= nil then
+            separator = checkString(vm, args, 2, "split")
+        end
+        local parts = {}
+        local length = #subject
+        local separatorLength = #separator
+        local spanStart = 1
+        local index = if separatorLength == 0 then 2 else 1
+        while index <= length - separatorLength + 1 do
+            if adapter.string.sub(subject, index, index + separatorLength - 1) == separator then
+                parts[#parts + 1] = adapter.string.sub(subject, spanStart, index - 1)
+                spanStart = index + separatorLength
+                index += math.max(separatorLength, 1)
+            else
+                index += 1
+            end
+        end
+        if separatorLength > 0 then
+            parts[#parts + 1] = adapter.string.sub(subject, spanStart, length)
+        end
+        return { n = 1, [1] = parts }
+    end
+
     local stringLibrary = {
+        byte = stringByteCallback,
+        char = stringCharCallback,
         find = stringFindCallback,
+        format = formatCallback,
+        len = stringLenCallback,
+        lower = stringLowerCallback,
+        rep = stringRepCallback,
+        reverse = stringReverseCallback,
+        split = stringSplitCallback,
+        sub = stringSubCallback,
+        upper = stringUpperCallback,
     }
+
+    local function tonumberCallback(vm: any, args: any): { any }
+        local base = 10
+        if args[2] ~= nil then
+            base = toInteger(args[2])
+            if base == nil then
+                vm.raiseLibrary(errors.invalidArgumentType(2, "tonumber", "number", vm.typeName(args[2])))
+            end
+        end
+        if base == 10 then
+            local converted = adapter.number.tonumber(args[1])
+            if converted ~= nil then
+                return { n = 1, [1] = converted }
+            end
+            if args.n < 1 then
+                vm.raiseLibrary(errors.missingArgument(1))
+            end
+            return { n = 1, [1] = nil }
+        end
+        local text = checkString(vm, args, 1, "tonumber")
+        if base < 2 or base > 36 then
+            vm.raiseLibrary(errors.invalidArgument(2, "tonumber", "base out of range"))
+        end
+        return { n = 1, [1] = adapter.number.tonumber(text, base) }
+    end
 
     local function concatCallback(vm: any, args: any): { any }
         local target = checkTable(vm, args, 1, "concat")
@@ -1058,6 +1319,7 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         rawlen = rawlenCallback,
         rawequal = rawequalCallback,
         tostring = tostringCallback,
+        tonumber = tonumberCallback,
         getmetatable = getmetatableCallback,
         setmetatable = setmetatableCallback,
         newproxy = newproxyCallback,
