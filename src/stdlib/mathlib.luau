@@ -131,7 +131,8 @@ function mathlib.create(adapter: any): any
         local inputMaximum = checkNumber(vm, args, 3, "map")
         local outputMinimum = checkNumber(vm, args, 4, "map")
         local outputMaximum = checkNumber(vm, args, 5, "map")
-        local result = outputMinimum + (value - inputMinimum) * (outputMaximum - outputMinimum) / (inputMaximum - inputMinimum)
+        local result = outputMinimum
+            + (value - inputMinimum) * (outputMaximum - outputMinimum) / (inputMaximum - inputMinimum)
         return { n = 1, [1] = result }
     end
 
