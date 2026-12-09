@@ -82,7 +82,8 @@ function vectorlib.create(adapter: any): any
         local target = host[name]
         return function(vm: any, args: any): { any }
             local values = table.create(args.n)
-            for index = 1, args.n do
+            values[1] = checkVector(vm, args, 1, name)
+            for index = 2, args.n do
                 values[index] = checkVector(vm, args, index, name)
             end
             return { n = 1, [1] = target(table.unpack(values, 1, args.n)) }
