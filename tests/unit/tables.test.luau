@@ -378,6 +378,14 @@ expectOutput(
     "4\t1\t7\t8\t9\n",
     "constructor multret tail"
 )
+expectOutput(
+    "local a = {{1}, {2}}\nprint(a[1][1], a[2][1])\n"
+        .. "local b = {1, {2, 3}}\nprint(b[1], b[2][1], b[2][2])\n"
+        .. "local c = {{}, {}}\nprint(#c, type(c[1]), type(c[2]))\n"
+        .. "local d = {{1, 2}, {3, 4}, {5, 6}}\nprint(d[3][2], d[1][1])",
+    "1\t2\n1\t2\t3\n2\ttable\ttable\n6\t1\n",
+    "nested constructors"
+)
 expectError("return {[nil] = 'x'}", "case:1: table index is nil", "constructor nil key")
 expectError("local t = {} t[0 / 0] = 1", "case:1: table index is NaN", "constructor NaN key")
 expectOutput("local t = {} print(t[nil])", "nil\n", "nil key reads are allowed")
