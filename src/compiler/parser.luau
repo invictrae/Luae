@@ -373,6 +373,7 @@ function parseSuffixedExpr(allowNewlineCall: boolean?): ast.Expr
     while checkSymbol("::") do
         advance()
         parseType()
+        expr.asserted = true
     end
     return expr
 end
@@ -406,7 +407,9 @@ local function parseBlock(terminators: { [string]: boolean }): { ast.Stat }
 end
 
 local function isLValue(expr: ast.Expr): boolean
-    if expr.kind == "Local" then
+    if expr.asserted then
+        return false
+    elseif expr.kind == "Local" then
         return not expr.localVar.isConst
     end
     return expr.kind == "Global" or expr.kind == "Index" or expr.kind == "IndexName"
@@ -1095,10 +1098,23 @@ local function parseAttributeStatement(): ast.Stat
         return parseLocalStatement(false)
     end
     local token = peek()
-    if token.kind == "name" and token.value == "const" then
+    if token.kind == "name" then
         local follower = peek(1)
-        if follower.kind == "keyword" and follower.value == "function" then
+        if token.value == "const" and follower.kind == "keyword" and follower.value == "function" then
             return parseLocalStatement(true)
+        elseif token.value == "export" then
+            local exportValue = follower.kind == "keyword"
+                and (follower.value == "local" or follower.value == "function")
+            if exportValue or (follower.kind == "name" and follower.value == "const") then
+                fail(token, "Export-by-value syntax is not supported")
+            end
+        elseif
+            (token.value == "class" and follower.kind == "name")
+            or (token.value == "open" and follower.kind == "name" and follower.value == "class")
+        then
+            fail(token, "User-defined classes are not supported")
+        elseif token.value == "declare" and follower.kind ~= "symbol" then
+            fail(token, "Declaration syntax is not supported")
         end
     end
     fail(token, "Expected 'function' after attribute")
