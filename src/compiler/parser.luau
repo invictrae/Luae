@@ -122,8 +122,8 @@ local function popScope()
     scopes[#scopes] = nil
 end
 
-local function declare(name: string, line: number): ast.Local
-    local localVariable = ast.declareLocal(name, line)
+local function declare(name: string, line: number, isConst: boolean?): ast.Local
+    local localVariable = ast.declareLocal(name, line, isConst)
     scopes[#scopes][name] = localVariable
     return localVariable
 end
@@ -139,10 +139,16 @@ local function resolve(name: string): ast.Local?
 end
 
 local parseExpr: (number) -> ast.Expr
-local parseSuffixedExpr: () -> ast.Expr
+local parseSuffixedExpr: (boolean?) -> ast.Expr
 local parseIfStatementRest: (number) -> ast.Stat
 local parseFunctionBody: (boolean, string?, number?) -> ast.Expr
 local parseTableConstructor: (number) -> ast.Expr
+local parseType: () -> ()
+local parseSimpleType: (boolean) -> ()
+local parseTypeSuffix: () -> ()
+local parseTypeParams: () -> ()
+local parseGenericParams: (boolean) -> ()
+local parseAttributes: () -> ()
 
 local function parseExprList(): { ast.Expr }
     local values = { parseExpr(0) }
@@ -195,34 +201,57 @@ local function parseSuffixArguments(): { ast.Expr }
     fail(token, "Expected '('")
 end
 
-local function parseSuffixes(expr: ast.Expr): ast.Expr
+local function parseSuffixes(expr: ast.Expr, allowNewlineCall: boolean?): ast.Expr
     while true do
         local token = peek()
+        local trailingEdge = expr.endLine or expr.line
         if token.kind == "symbol" and token.value == "." then
             advance()
             local name = expectName()
             expr = ast.indexName(expr, name.value, name.line, expr.line)
+            expr.endLine = name.line
         elseif token.kind == "symbol" and token.value == "[" then
             advance()
             local key = parseExpr(0)
-            expectSymbol("]")
+            local close = expectSymbol("]")
             expr = ast.index(expr, key, token.line)
+            expr.endLine = close.line
         elseif token.kind == "symbol" and token.value == "(" then
+            if not allowNewlineCall and token.line ~= trailingEdge then
+                fail(
+                    token,
+                    "Ambiguous syntax: this looks like an argument list for a function call, but could also be a start of new statement; use ';' to separate statements"
+                )
+            end
             advance()
             expr = ast.call(expr, parseCallArguments(), expr.line)
+            expr.endLine = tokens[position - 1].line
         elseif token.kind == "string" then
             advance()
             expr = ast.call(expr, { ast.string(token.value, token.line) }, expr.line)
+            expr.endLine = token.line
         elseif token.kind == "symbol" and token.value == "{" then
             advance()
             expr = ast.call(expr, { parseTableConstructor(token.line) }, expr.line)
+            expr.endLine = tokens[position - 1].line
         elseif token.kind == "symbol" and token.value == ":" then
             advance()
             local name = expectName()
+            if checkSymbol("<") and peek(1).kind == "symbol" and peek(1).value == "<" then
+                advance()
+                parseTypeParams()
+                expectSymbol(">")
+            end
             local callee = ast.indexName(expr, name.value, name.line, expr.line)
             expr = ast.call(callee, parseSuffixArguments(), expr.line, true)
+            expr.endLine = tokens[position - 1].line
         elseif token.kind == "symbol" and token.value == "::" then
-            fail(token, "Type assertions are not supported yet")
+            advance()
+            parseType()
+        elseif token.kind == "symbol" and token.value == "<" and peek(1).kind == "symbol" and peek(1).value == "<" then
+            advance()
+            parseTypeParams()
+            expectSymbol(">")
         else
             break
         end
@@ -259,6 +288,11 @@ local function parseSimpleExpr(): ast.Expr
             end
         end
         return ast.interpString(strings, expressions, token.line)
+    elseif token.kind == "attribute" or token.kind == "attributeOpen" then
+        parseAttributes()
+        expectKeyword("function")
+        advance()
+        return parseFunctionBody(false, nil, token.line)
     elseif token.kind == "keyword" then
         if token.value == "nil" then
             advance()
@@ -287,8 +321,8 @@ local function parseSimpleExpr(): ast.Expr
         if token.value == "(" then
             advance()
             local expr = parseExpr(0)
-            expectSymbol(")")
-            return ast.group(expr, token.line)
+            local close = expectSymbol(")")
+            return ast.group(expr, token.line, close.line)
         elseif token.value == "{" then
             advance()
             return parseTableConstructor(token.line)
@@ -334,8 +368,13 @@ function parseExpr(limit: number): ast.Expr
     return left
 end
 
-function parseSuffixedExpr(): ast.Expr
-    return parseSuffixes(parseSimpleExpr())
+function parseSuffixedExpr(allowNewlineCall: boolean?): ast.Expr
+    local expr = parseSimpleExpr()
+    local kind = expr.kind
+    if kind ~= "Local" and kind ~= "Global" and kind ~= "Group" then
+        return expr
+    end
+    return parseSuffixes(expr, allowNewlineCall)
 end
 
 local function isBlockEnd(token: any, terminators: { [string]: boolean }): boolean
@@ -352,9 +391,14 @@ local function parseBlock(terminators: { [string]: boolean }): { ast.Stat }
             break
         end
         local statement = parseStatement()
-        body[#body + 1] = statement
+        if statement ~= nil then
+            body[#body + 1] = statement
+        end
         matchSymbol(";")
-        if statement.kind == "Return" or statement.kind == "Break" or statement.kind == "Continue" then
+        if
+            statement ~= nil
+            and (statement.kind == "Return" or statement.kind == "Break" or statement.kind == "Continue")
+        then
             break
         end
     end
@@ -362,7 +406,10 @@ local function parseBlock(terminators: { [string]: boolean }): { ast.Stat }
 end
 
 local function isLValue(expr: ast.Expr): boolean
-    return expr.kind == "Local" or expr.kind == "Global" or expr.kind == "Index" or expr.kind == "IndexName"
+    if expr.kind == "Local" then
+        return not expr.localVar.isConst
+    end
+    return expr.kind == "Global" or expr.kind == "Index" or expr.kind == "IndexName"
 end
 
 function parseTableConstructor(line: number): ast.Expr
@@ -397,8 +444,350 @@ function parseTableConstructor(line: number): ast.Expr
     return ast.tableConstructor(items, line)
 end
 
+local ATTRIBUTE_NAMES = {
+    checked = true,
+    native = true,
+    deprecated = true,
+}
+
+local function parseAttributeArguments()
+    local token = peek()
+    if token.kind == "symbol" and token.value == "(" then
+        advance()
+        if not checkSymbol(")") then
+            parseExprList()
+        end
+        expectSymbol(")")
+    elseif token.kind == "symbol" and token.value == "{" then
+        advance()
+        parseTableConstructor(token.line)
+    elseif token.kind == "string" then
+        advance()
+    end
+end
+
+function parseAttributes()
+    local seen: { [string]: boolean } = {}
+    while true do
+        local token = peek()
+        if token.kind == "attribute" then
+            advance()
+            if token.value == "" then
+                fail(token, "Attribute name is missing")
+            elseif not ATTRIBUTE_NAMES[token.value] then
+                fail(token, "Invalid attribute '@" .. token.value .. "'")
+            elseif seen[token.value] then
+                fail(token, "Cannot duplicate attribute '@" .. token.value .. "'")
+            end
+            seen[token.value] = true
+            parseAttributeArguments()
+        elseif token.kind == "attributeOpen" then
+            advance()
+            if checkSymbol("]") then
+                fail(peek(), "Attribute list cannot be empty")
+            end
+            while true do
+                local name = expectName()
+                if not ATTRIBUTE_NAMES[name.value] then
+                    fail(name, "Invalid attribute '@" .. name.value .. "'")
+                elseif seen[name.value] then
+                    fail(name, "Cannot duplicate attribute '@" .. name.value .. "'")
+                end
+                seen[name.value] = true
+                parseAttributeArguments()
+                if not matchSymbol(",") then
+                    break
+                end
+            end
+            expectSymbol("]")
+        else
+            break
+        end
+    end
+end
+
+function parseTypeParams()
+    if not checkSymbol("<") then
+        return
+    end
+    advance()
+    while not checkSymbol(">") do
+        if checkSymbol("...") then
+            advance()
+            parseType()
+        elseif peek().kind == "name" and peek(1).kind == "symbol" and peek(1).value == "..." then
+            advance()
+            advance()
+        elseif checkSymbol("(") then
+            parseSimpleType(true)
+            parseTypeSuffix()
+        else
+            parseType()
+        end
+        if not matchSymbol(",") then
+            break
+        end
+    end
+    expectSymbol(">")
+end
+
+local function parsePackValue()
+    if checkSymbol("...") then
+        advance()
+        parseType()
+    elseif peek().kind == "name" and peek(1).kind == "symbol" and peek(1).value == "..." then
+        advance()
+        advance()
+    elseif checkSymbol("(") then
+        parseSimpleType(true)
+        parseTypeSuffix()
+    else
+        parseType()
+    end
+end
+
+function parseGenericParams(withDefaults: boolean)
+    if not checkSymbol("<") then
+        return
+    end
+    advance()
+    local seenPack = false
+    while true do
+        expectName()
+        if checkSymbol("...") then
+            advance()
+            seenPack = true
+            if withDefaults and matchSymbol("=") then
+                parsePackValue()
+            end
+        elseif seenPack then
+            if not (peek().kind == "symbol" and peek().value == ",") then
+                fail(peek(), "Generic types come before generic type packs")
+            end
+            if withDefaults and matchSymbol("=") then
+                parsePackValue()
+            end
+        elseif withDefaults and matchSymbol("=") then
+            parseType()
+        end
+        if not matchSymbol(",") then
+            break
+        end
+        if checkSymbol(">") then
+            fail(peek(), "Expected type after ',' but got '>' instead")
+        end
+    end
+    expectSymbol(">")
+end
+
+local function parseTypeList(): (number, boolean, boolean)
+    local count = 0
+    local pack = false
+    local named = false
+    if checkSymbol(")") then
+        return count, pack, named
+    end
+    while true do
+        if checkSymbol("...") then
+            advance()
+            parseType()
+            pack = true
+            break
+        elseif peek().kind == "name" and peek(1).kind == "symbol" and peek(1).value == "..." then
+            advance()
+            advance()
+            pack = true
+            break
+        end
+        if peek().kind == "name" and peek(1).kind == "symbol" and peek(1).value == ":" then
+            advance()
+            advance()
+            named = true
+        end
+        parseType()
+        count += 1
+        if not matchSymbol(",") then
+            break
+        end
+        if checkSymbol(")") then
+            fail(peek(), "Expected type after ',' but got ')' instead")
+        end
+    end
+    return count, pack, named
+end
+
+local function parseReturnType()
+    if checkSymbol("...") then
+        advance()
+        parseType()
+    elseif peek().kind == "name" and peek(1).kind == "symbol" and peek(1).value == "..." then
+        advance()
+        advance()
+    elseif checkSymbol("(") then
+        parseSimpleType(true)
+        parseTypeSuffix()
+    else
+        parseType()
+    end
+end
+
+local function parseFunctionType(allowPack: boolean)
+    local token = peek()
+    local hasGenerics = false
+    if checkSymbol("<") then
+        parseGenericParams(false)
+        hasGenerics = true
+    end
+    expectSymbol("(")
+    local count, pack, named = parseTypeList()
+    expectSymbol(")")
+    if matchSymbol("->") then
+        parseReturnType()
+        return
+    end
+    if hasGenerics or named then
+        fail(peek(), "Expected '->' in function type")
+    end
+    if pack or count ~= 1 then
+        if allowPack then
+            return
+        end
+        fail(token, "Expected '->' after function type parameters")
+    end
+end
+
+local function parseTableType()
+    expectSymbol("{")
+    if matchSymbol("}") then
+        return
+    end
+    local first = peek()
+    local access = first.kind == "name" and (first.value == "read" or first.value == "write")
+    local followedByField = peek(1).kind == "symbol" and peek(1).value == ":"
+    local propertyStart = (first.kind == "symbol" and first.value == "[")
+        or (first.kind == "name" and followedByField)
+        or (access and not followedByField)
+    if not propertyStart then
+        parseType()
+        expectSymbol("}")
+        return
+    end
+    while not checkSymbol("}") do
+        local token = peek()
+        if token.kind == "name" and (token.value == "read" or token.value == "write") then
+            local after = peek(1)
+            if not (after.kind == "symbol" and after.value == ":") then
+                advance()
+            end
+        end
+        if checkSymbol("[") then
+            advance()
+            if peek().kind == "string" and peek(1).kind == "symbol" and peek(1).value == "]" then
+                advance()
+                advance()
+                expectSymbol(":")
+                parseType()
+            else
+                parseType()
+                expectSymbol("]")
+                expectSymbol(":")
+                parseType()
+            end
+        else
+            expectName()
+            expectSymbol(":")
+            parseType()
+        end
+        if not (matchSymbol(",") or matchSymbol(";")) then
+            break
+        end
+    end
+    expectSymbol("}")
+end
+
+function parseSimpleType(allowPack: boolean)
+    local token = peek()
+    if token.kind == "attribute" or token.kind == "attributeOpen" then
+        fail(token, "Attributes are not allowed in type annotations")
+    elseif token.kind == "keyword" then
+        if token.value == "nil" or token.value == "true" or token.value == "false" then
+            advance()
+        elseif token.value == "function" then
+            fail(
+                token,
+                "Using 'function' as a type annotation is not supported, consider replacing with a function type annotation e.g. '(...any) -> ...any'"
+            )
+        else
+            fail(token, "Expected type, got '" .. token.value .. "'")
+        end
+    elseif token.kind == "string" then
+        advance()
+    elseif token.kind == "interpSimple" or token.kind == "interpBegin" then
+        fail(token, "Interpolated string literals cannot be used as types")
+    elseif token.kind == "name" then
+        advance()
+        local hasPrefix = false
+        if checkSymbol(".") then
+            advance()
+            expectName()
+            hasPrefix = true
+        end
+        if not hasPrefix and token.value == "typeof" and checkSymbol("(") then
+            advance()
+            parseExpr(0)
+            expectSymbol(")")
+        elseif checkSymbol("<") then
+            parseTypeParams()
+        end
+    elseif token.kind == "symbol" then
+        if token.value == "{" then
+            parseTableType()
+        elseif token.value == "(" or token.value == "<" then
+            parseFunctionType(allowPack)
+        else
+            fail(token, "Expected type, got '" .. token.value .. "'")
+        end
+    else
+        fail(token, "Expected type")
+    end
+end
+
+function parseTypeSuffix()
+    local union = false
+    local intersection = false
+    while true do
+        local token = peek()
+        if token.kind == "symbol" and token.value == "|" then
+            union = true
+            advance()
+            parseSimpleType(false)
+        elseif token.kind == "symbol" and token.value == "&" then
+            intersection = true
+            advance()
+            parseSimpleType(false)
+        elseif token.kind == "symbol" and token.value == "?" then
+            union = true
+            advance()
+        else
+            break
+        end
+    end
+    if union and intersection then
+        fail(peek(), "Mixing union and intersection types is not allowed; consider wrapping in parentheses.")
+    end
+end
+
+function parseType()
+    local token = peek()
+    if not (token.kind == "symbol" and (token.value == "|" or token.value == "&")) then
+        parseSimpleType(false)
+    end
+    parseTypeSuffix()
+end
+
 function parseFunctionBody(hasSelf: boolean, debugName: string?, functionLine: number?): ast.Expr
     local line = functionLine or peek().line
+    parseGenericParams(false)
     expectSymbol("(")
     pushScope()
     local params = {}
@@ -410,12 +799,15 @@ function parseFunctionBody(hasSelf: boolean, debugName: string?, functionLine: n
         while true do
             if checkSymbol("...") then
                 advance()
+                if matchSymbol(":") then
+                    parsePackValue()
+                end
                 vararg = true
                 break
             end
             local name = expectName()
-            if checkSymbol(":") then
-                fail(peek(), "Type annotations are not supported yet")
+            if matchSymbol(":") then
+                parseType()
             end
             params[#params + 1] = declare(name.value, name.line)
             if not matchSymbol(",") then
@@ -424,8 +816,8 @@ function parseFunctionBody(hasSelf: boolean, debugName: string?, functionLine: n
         end
     end
     expectSymbol(")")
-    if checkSymbol(":") then
-        fail(peek(), "Return type annotations are not supported yet")
+    if matchSymbol(":") then
+        parseReturnType()
     end
     local savedLoopDepth = loopDepth
     loopDepth = 0
@@ -441,7 +833,7 @@ function parseFunctionBody(hasSelf: boolean, debugName: string?, functionLine: n
 end
 
 local function parseExpressionStatement(): ast.Stat
-    local first = parseSuffixedExpr()
+    local first = parseSuffixedExpr(true)
     local token = peek()
     if token.kind == "symbol" and (token.value == "," or token.value == "=") then
         local vars = { first }
@@ -470,12 +862,23 @@ local function parseExpressionStatement(): ast.Stat
     fail(token, "Incomplete statement: expected assignment or a function call")
 end
 
+local function rejectConditionBinding(keyword: string)
+    local token = peek()
+    if token.kind == "keyword" and token.value == "local" then
+        fail(token, "Experimental '" .. keyword .. " local' syntax is not supported")
+    elseif token.kind == "name" and token.value == "const" and peek(1).kind == "name" then
+        fail(token, "Experimental '" .. keyword .. " const' syntax is not supported")
+    end
+end
+
 local function parseIfStatement(): ast.Stat
     local line = advance().line
+    rejectConditionBinding("if")
     return parseIfStatementRest(line)
 end
 
 function parseIfStatementRest(line: number): ast.Stat
+    rejectConditionBinding("if")
     local condition = parseExpr(0)
     expectKeyword("then")
     pushScope()
@@ -483,6 +886,7 @@ function parseIfStatementRest(line: number): ast.Stat
     popScope()
     local elseBody = nil
     if matchKeyword("elseif") then
+        rejectConditionBinding("elseif")
         elseBody = parseIfStatementRest(peek().line)
     elseif matchKeyword("else") then
         local elseLine = peek().line
@@ -499,6 +903,7 @@ end
 
 local function parseWhileStatement(): ast.Stat
     local line = advance().line
+    rejectConditionBinding("while")
     local condition = parseExpr(0)
     expectKeyword("do")
     loopDepth += 1
@@ -525,8 +930,8 @@ end
 local function parseForStatement(): ast.Stat
     local line = advance().line
     local name = expectName()
-    if checkSymbol(":") then
-        fail(peek(), "Type annotations are not supported yet")
+    if matchSymbol(":") then
+        parseType()
     end
     if checkSymbol("=") then
         advance()
@@ -550,7 +955,11 @@ local function parseForStatement(): ast.Stat
 
     local names = { name }
     while matchSymbol(",") do
-        names[#names + 1] = expectName()
+        local variable = expectName()
+        if matchSymbol(":") then
+            parseType()
+        end
+        names[#names + 1] = variable
     end
     expectKeyword("in")
     local values = parseExprList()
@@ -568,20 +977,32 @@ local function parseForStatement(): ast.Stat
     return ast.forInStat(vars, values, body, line)
 end
 
-local function parseLocalStatement(): ast.Stat
+local function rejectClassDeclaration(token: any)
+    local classStart = token.kind == "name" and token.value == "class" and peek(1).kind == "name"
+    local openClass = token.kind == "name"
+        and token.value == "open"
+        and peek(1).kind == "name"
+        and peek(1).value == "class"
+    if classStart or openClass then
+        fail(token, "User-defined classes are not supported")
+    end
+end
+
+local function parseLocalStatement(isConst: boolean?): ast.Stat
     local line = advance().line
+    rejectClassDeclaration(peek())
     if checkKeyword("function") then
         local keyword = advance()
         local name = expectName()
-        local localVariable = declare(name.value, name.line)
+        local localVariable = declare(name.value, name.line, isConst)
         local func = parseFunctionBody(false, name.value, keyword.line)
         return ast.localFunction(localVariable, func, line)
     end
     local names = {}
     while true do
         local name = expectName()
-        if checkSymbol(":") then
-            fail(peek(), "Type annotations are not supported yet")
+        if matchSymbol(":") then
+            parseType()
         end
         names[#names + 1] = { value = name.value, line = name.line }
         if not matchSymbol(",") then
@@ -594,7 +1015,7 @@ local function parseLocalStatement(): ast.Stat
     end
     local vars = {}
     for index, name in ipairs(names) do
-        vars[index] = declare(name.value, name.line)
+        vars[index] = declare(name.value, name.line, isConst)
     end
     return ast.localStat(vars, values, line)
 end
@@ -647,9 +1068,48 @@ local function parseFunctionStatement(): ast.Stat
     return stat
 end
 
+local function parseTypeAlias(): nil
+    advance()
+    if checkKeyword("function") then
+        local keyword = advance()
+        local name = expectName()
+        parseFunctionBody(false, name.value, keyword.line)
+        return nil
+    end
+    expectName()
+    parseGenericParams(true)
+    expectSymbol("=")
+    parseType()
+    return nil
+end
+
+local function parseAttributeStatement(): ast.Stat
+    parseAttributes()
+    if checkKeyword("function") then
+        return parseFunctionStatement()
+    elseif checkKeyword("local") then
+        local follower = peek(1)
+        if follower.kind ~= "keyword" or follower.value ~= "function" then
+            fail(peek(), "Expected 'function' after local declaration with attribute")
+        end
+        return parseLocalStatement(false)
+    end
+    local token = peek()
+    if token.kind == "name" and token.value == "const" then
+        local follower = peek(1)
+        if follower.kind == "keyword" and follower.value == "function" then
+            advance()
+            return parseLocalStatement(true)
+        end
+    end
+    fail(token, "Expected 'function' after attribute")
+end
+
 function parseStatement(): ast.Stat
     local token = peek()
-    if token.kind == "keyword" then
+    if token.kind == "attribute" or token.kind == "attributeOpen" then
+        return parseAttributeStatement()
+    elseif token.kind == "keyword" then
         if token.value == "local" then
             return parseLocalStatement()
         elseif token.value == "function" then
@@ -680,8 +1140,41 @@ function parseStatement(): ast.Stat
         end
         fail(token, "Expected statement")
     elseif token.kind == "name" then
+        local follower = peek(1)
+        if
+            token.value == "type"
+            and (follower.kind == "name" or (follower.kind == "keyword" and follower.value == "function"))
+        then
+            return parseTypeAlias()
+        elseif token.value == "export" then
+            if follower.kind == "name" and follower.value == "type" then
+                advance()
+                return parseTypeAlias()
+            elseif
+                (follower.kind == "keyword" and (follower.value == "local" or follower.value == "function"))
+                or (follower.kind == "name" and follower.value == "const")
+            then
+                fail(token, "Export-by-value syntax is not supported")
+            elseif follower.kind == "name" and (follower.value == "class" or follower.value == "open") then
+                fail(token, "User-defined classes are not supported")
+            end
+        elseif token.value == "const" then
+            if follower.kind == "name" or (follower.kind == "keyword" and follower.value == "function") then
+                advance()
+                return parseLocalStatement(true)
+            end
+        elseif
+            (token.value == "class" and follower.kind == "name")
+            or (token.value == "open" and follower.kind == "name" and follower.value == "class")
+        then
+            fail(token, "User-defined classes are not supported")
+        elseif
+            token.value == "declare"
+            and (follower.kind == "name" or (follower.kind == "keyword" and follower.value == "function"))
+        then
+            fail(token, "Declaration syntax is not supported")
+        end
         if token.value == "continue" then
-            local follower = peek(1)
             local expression = follower.kind == "symbol" and CONTINUE_EXPRESSION_FOLLOWERS[follower.value] == true
             if not expression then
                 advance()
