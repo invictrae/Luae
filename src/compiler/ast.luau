@@ -3,15 +3,17 @@ local ast = {}
 export type Local = {
     name: string,
     line: number,
+    isConst: boolean,
 }
 
 export type Expr = any
 export type Stat = any
 
-function ast.declareLocal(name: string, line: number): Local
+function ast.declareLocal(name: string, line: number, isConst: boolean?): Local
     return {
         name = name,
         line = line,
+        isConst = isConst == true,
     }
 end
 
@@ -25,8 +27,8 @@ function ast.chunk(body: { Stat }, line: number): any
     return node("Chunk", line, { body = body })
 end
 
-function ast.group(expr: Expr, line: number): any
-    return node("Group", line, { expr = expr })
+function ast.group(expr: Expr, line: number, endLine: number?): any
+    return node("Group", line, { expr = expr, endLine = endLine })
 end
 
 function ast.nilExpr(line: number): any

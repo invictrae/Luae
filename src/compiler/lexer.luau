@@ -61,6 +61,9 @@ local SYMBOLS = {
     [","] = true,
     ["."] = true,
     [":"] = true,
+    ["|"] = true,
+    ["&"] = true,
+    ["?"] = true,
 }
 
 local ESCAPES = {
@@ -397,6 +400,22 @@ function lexer.lex(source: string): ({ any }?, Diagnostic?)
             local value
             value, index, line = lexQuotedString(source, index, line)
             add("string", value, tokenLine)
+        elseif character == "@" then
+            local tokenLine = line
+            if source:sub(index + 1, index + 1) == "[" then
+                index += 2
+                add("attributeOpen", nil, tokenLine)
+            else
+                index += 1
+                local start = index
+                if index <= length and isNameStart(source:sub(index, index)) then
+                    index += 1
+                    while index <= length and isNameContinue(source:sub(index, index)) do
+                        index += 1
+                    end
+                end
+                add("attribute", source:sub(start, index - 1), tokenLine)
+            end
         elseif character == "`" then
             local tokenLine = line
             local value, opened, nextIndex, nextLine = lexInterpolationSection(source, index + 1, line)
