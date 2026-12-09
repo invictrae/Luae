@@ -1,4 +1,5 @@
 local errors = require("./errors")
+local packEngine = require("./stdlib/pack")
 local patternEngine = require("./stdlib/pattern")
 
 local stdlib = {}
@@ -647,10 +648,13 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         len = stringLenCallback,
         lower = stringLowerCallback,
         match = stringMatchCallback,
+        pack = packEngine.pack,
+        packsize = packEngine.packsize,
         rep = stringRepCallback,
         reverse = stringReverseCallback,
         split = stringSplitCallback,
         sub = stringSubCallback,
+        unpack = packEngine.unpack,
         upper = stringUpperCallback,
     }
 
