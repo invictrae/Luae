@@ -1032,7 +1032,11 @@ function runFrames(context: any): any
             local ra = math.floor(call / 256) % 256
             local nresults = math.floor(call / 16777216) % 256 - 1
             local callee = context.fastcalls[a]
-            if callee ~= nil and environments.isSafe(frameEnvironment(context, frame)) then
+            if
+                callee ~= nil
+                and rawequal(registers[ra], callee)
+                and environments.isSafe(frameEnvironment(context, frame))
+            then
                 local args
                 if op == OP.FASTCALL then
                     local nparams = math.floor(call / 65536) % 256 - 1
@@ -1067,6 +1071,7 @@ function runFrames(context: any): any
             local callee = context.fastpcalls[a]
             if
                 callee ~= nil
+                and rawequal(registers[ra], callee)
                 and environments.isSafe(frameEnvironment(context, frame))
                 and context.calls == context.baseCalls
             then

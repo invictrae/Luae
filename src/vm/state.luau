@@ -95,18 +95,18 @@ function state.createState(adapterRecord: any, options: any): any
         end
     end
     vm.fastpcalls = { [0] = root.pcall, [1] = root.xpcall }
-    local function loadSource(source: any, shortSource: string): (any?, string?)
+    local function loadSource(source: any, shortSource: string, environment: any): (any?, string?)
         local blob, message = compiler.compile(source, settings.compileOptions, shortSource)
         if blob == nil then
             return nil, message
         end
-        return loader.load(blob, root)
+        return loader.load(blob, root, environment)
     end
     -- loadstring compiles with the state defaults and runs the chunk on the calling thread.
     vm.loadString = function(context: any, source: string, chunkName: string?): (any?, string?)
         environments.markUnsafe(context.environment)
         local shortSource = errors.shortSource(chunkName or source)
-        local module, message = loadSource(source, shortSource)
+        local module, message = loadSource(source, shortSource, context.environment)
         if module == nil then
             return nil, message
         end
@@ -140,7 +140,7 @@ function state.createState(adapterRecord: any, options: any): any
         local scriptSettings = validateScriptOptions(scriptOptions)
         local environment = prepareEnvironment(scriptSettings)
         local chunkName = scriptSettings.chunkName or "=script"
-        local module, message = loadSource(source, errors.shortSource(chunkName))
+        local module, message = loadSource(source, errors.shortSource(chunkName), environment)
         if module == nil then
             return nil, message
         end
@@ -151,7 +151,7 @@ function state.createState(adapterRecord: any, options: any): any
         local scriptSettings = validateScriptOptions(scriptOptions)
         local environment = prepareEnvironment(scriptSettings)
         local chunkName = scriptSettings.chunkName or "=script"
-        local module, message = loader.load(blob, root)
+        local module, message = loader.load(blob, root, environment)
         if module == nil then
             return nil, message
         end

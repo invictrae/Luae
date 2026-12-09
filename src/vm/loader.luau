@@ -291,9 +291,13 @@ local function lookup(value: any, key: any): any
     return nil
 end
 
-local function resolveImport(root: any, constants: { any }, iid: number): any
+local function resolveImport(root: any, environment: any, constants: { any }, iid: number): any
     local count = math.floor(iid / 2 ^ 30)
     if root == nil or count < 1 or count > 3 then
+        return nil
+    end
+    local first = constants[math.floor(iid / 2 ^ 20) % 1024 + 1]
+    if type(environment) == "table" and rawget(environment, first) ~= nil then
         return nil
     end
     local value = root
@@ -307,7 +311,7 @@ local function resolveImport(root: any, constants: { any }, iid: number): any
     return value
 end
 
-local function parse(blob: string, root: any): any
+local function parse(blob: string, root: any, environment: any): any
     local position = 2
     local length = #blob
 
@@ -479,7 +483,7 @@ local function parse(blob: string, root: any): any
                 end
                 constants[constantIndex] = strings[id]
             elseif tag == TAG.IMPORT then
-                constants[constantIndex] = resolveImport(root, constants, readU32("import id"))
+                constants[constantIndex] = resolveImport(root, environment, constants, readU32("import id"))
             else
                 invalid(string.format("unsupported constant tag %d", tag))
             end
@@ -643,7 +647,7 @@ local function parse(blob: string, root: any): any
     }
 end
 
-function loader.load(blob: any, root: any): (any?, string?)
+function loader.load(blob: any, root: any, environment: any): (any?, string?)
     if type(blob) ~= "string" then
         error("luae: module chunk must be a string, got " .. type(blob), 0)
     end
@@ -654,7 +658,7 @@ function loader.load(blob: any, root: any): (any?, string?)
     if version ~= bytecode.VERSION then
         return nil, string.format("luae: unsupported bytecode version %d (expected %d)", version, bytecode.VERSION)
     end
-    local ok, result = pcall(parse, blob, root)
+    local ok, result = pcall(parse, blob, root, environment)
     if ok then
         return result
     end
