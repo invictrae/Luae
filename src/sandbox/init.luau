@@ -1,18 +1,25 @@
+local environments = require("./sandbox/environments")
 local stdlib = require("./stdlib")
 
 local sandbox = {}
 
 function sandbox.createRoot(vm: any): ({ [string]: any }, { { name: string, value: any } })
     local root, auxiliary = stdlib.create(vm)
-    local adapter = vm.adapter
     root._VERSION = "Luau"
     root._G = root
+    environments.markSafe(root)
+    return root, auxiliary
+end
+
+function sandbox.freeze(adapter: any, root: any, stringMetatable: any, vectorMetatable: any)
     for _, value in root do
         if type(value) == "table" and value ~= root then
             adapter.raw.freeze(value)
         end
     end
-    return root, auxiliary
+    adapter.raw.freeze(stringMetatable)
+    adapter.raw.freeze(vectorMetatable)
+    adapter.raw.freeze(root)
 end
 
 function sandbox.createProxyMetatable(root: any): any
@@ -43,6 +50,7 @@ function sandbox.createEnvironment(adapter: any, mirror: any, proxyMetatable: an
             adapter.raw.set(environment, key, value)
         end
     end
+    environments.markSafe(environment)
     return environment
 end
 

@@ -569,11 +569,22 @@ local function unwind(context: any, depth: number)
     end
 end
 
-local function makeClosure(context: any, proto: any, upvalues: { any }, source: string): any
+local function frameEnvironment(context: any, frame: any): any
+    if frame.kind == "lua" then
+        local metadata = context.closures[frame.closure]
+        if metadata ~= nil and metadata.environment ~= nil then
+            return metadata.environment
+        end
+    end
+    return context.environment
+end
+
+local function makeClosure(context: any, proto: any, upvalues: { any }, source: string, environment: any): any
     local metadata = {
         proto = proto,
         upvalues = upvalues,
         source = source,
+        environment = environment,
     }
     -- A closure runs on the calling thread, so the trampoline resolves the active thread context.
     local vm = context.vm
@@ -859,11 +870,11 @@ function runFrames(context: any): any
             registers[a] = registers[b]
         elseif op == OP.GETGLOBAL then
             local name = constants[code[pc + 1] + 1]
-            registers[a] = getTable(context, context.environment, name)
+            registers[a] = getTable(context, frameEnvironment(context, frame), name)
             nextPc = pc + 2
         elseif op == OP.SETGLOBAL then
             local name = constants[code[pc + 1] + 1]
-            setTable(context, context.environment, name, registers[a])
+            setTable(context, frameEnvironment(context, frame), name, registers[a])
             nextPc = pc + 2
         elseif op == OP.GETUPVAL then
             local metadata = context.closures[frame.closure]
@@ -935,7 +946,7 @@ function runFrames(context: any): any
                 end
                 capturePc += 1
             end
-            registers[a] = makeClosure(context, child, upvalues, frame.source)
+            registers[a] = makeClosure(context, child, upvalues, frame.source, frameEnvironment(context, frame))
             nextPc = capturePc
         elseif op == OP.NAMECALL then
             local name = constants[code[pc + 1] + 1]

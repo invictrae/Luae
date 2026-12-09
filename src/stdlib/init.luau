@@ -1,5 +1,6 @@
 local bitlib = require("./stdlib/bitlib")
 local bufferlib = require("./stdlib/bufferlib")
+local environments = require("./sandbox/environments")
 local errors = require("./errors")
 local mathlib = require("./stdlib/mathlib")
 local oslib = require("./stdlib/oslib")
@@ -366,6 +367,89 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
             vm.raiseLibrary(errors.invalidArgumentType(1, "newproxy", "nil or boolean", vm.typeName(flag)))
         end
         return { n = 1, [1] = vm.mirror:newProxy(flag == true) }
+    end
+
+    local function frameEnvironment(context: any, frame: any): any
+        if frame.kind == "lua" then
+            local metadata = context.closures[frame.closure]
+            if metadata ~= nil and metadata.environment ~= nil then
+                return metadata.environment
+            end
+        end
+        return context.environment
+    end
+
+    local function frameAtLevel(context: any, level: number, name: string): any
+        local frame = context.frames[#context.frames - level]
+        if frame == nil then
+            context.raiseLibrary(errors.invalidArgument(1, name, "invalid level"))
+        end
+        return frame
+    end
+
+    local function getfenvCallback(context: any, args: any): { any }
+        local target = args[1]
+        local environment
+        if type(target) == "function" then
+            local metadata = context.closures[target]
+            environment = context.environment
+            if metadata ~= nil and metadata.environment ~= nil then
+                environment = metadata.environment
+            end
+        else
+            local level = 1
+            if target ~= nil then
+                level = checkInteger(context, args, 1, "getfenv")
+                if level < 0 then
+                    context.raiseLibrary(errors.invalidArgument(1, "getfenv", "level must be non-negative"))
+                end
+            end
+            environment = frameEnvironment(context, frameAtLevel(context, level, "getfenv"))
+        end
+        environments.markUnsafe(environment)
+        return { n = 1, [1] = environment }
+    end
+
+    local function setfenvCallback(context: any, args: any): { any }
+        local target = checkTable(context, args, 2, "setfenv")
+        local first = args[1]
+        local fn
+        local threadForm = false
+        if type(first) == "function" then
+            fn = first
+        else
+            local level = checkInteger(context, args, 1, "setfenv")
+            if level < 0 then
+                context.raiseLibrary(errors.invalidArgument(1, "setfenv", "level must be non-negative"))
+            end
+            fn = frameAtLevel(context, level, "setfenv").closure
+            threadForm = tonumber(first) == 0
+        end
+        if threadForm then
+            context.environment = target
+            environments.markUnsafe(target)
+            return { n = 0 }
+        end
+        local metadata = context.closures[fn]
+        if metadata == nil then
+            context.raiseLibrary(errors.cannotChangeEnvironment())
+        end
+        metadata.environment = target
+        environments.markUnsafe(target)
+        return { n = 1, [1] = fn }
+    end
+
+    local function loadstringCallback(context: any, args: any): { any }
+        local source = checkString(context, args, 1, "loadstring")
+        local chunkName = nil
+        if args[2] ~= nil then
+            chunkName = checkString(context, args, 2, "loadstring")
+        end
+        local fn, message = context.vm.loadString(context, source, chunkName)
+        if fn == nil then
+            return { n = 2, [1] = nil, [2] = message }
+        end
+        return { n = 1, [1] = fn }
     end
 
     local function typeCallback(vm: any, args: any): { any }
@@ -1367,6 +1451,9 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         tonumber = tonumberCallback,
         getmetatable = getmetatableCallback,
         setmetatable = setmetatableCallback,
+        getfenv = getfenvCallback,
+        setfenv = setfenvCallback,
+        loadstring = loadstringCallback,
         newproxy = newproxyCallback,
         type = typeCallback,
         typeof = typeofCallback,

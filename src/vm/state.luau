@@ -1,6 +1,8 @@
 local adapterModule = require("../hosts/adapter")
 local compiler = require("../compiler")
+local environments = require("../sandbox/environments")
 local errors = require("../errors")
+local execute = require("./execute")
 local loader = require("./loader")
 local meta = require("./meta")
 local sandbox = require("../sandbox")
@@ -74,6 +76,23 @@ function state.createState(adapterRecord: any, options: any): any
         current = nil,
     }
     vm.coroutine = thread.install()
+    -- loadstring compiles with the state defaults and runs the chunk on the calling thread.
+    vm.loadString = function(context: any, source: string, chunkName: string?): (any?, string?)
+        local name = chunkName or source
+        local shortSource = errors.shortSource(name)
+        local blob, message = compiler.compile(source, settings.compileOptions, shortSource)
+        if blob == nil then
+            return nil, message
+        end
+        local module, loadMessage = loader.load(blob)
+        if module == nil then
+            return nil, loadMessage
+        end
+        local environment = context.environment
+        environments.markUnsafe(environment)
+        local proto = module.protos[module.main + 1]
+        return execute.makeClosure(context, proto, {}, shortSource, environment)
+    end
     local root, auxiliary = sandbox.createRoot(vm)
     collectBuiltinNames(root, vm.builtinNames, { [root] = true })
     for _, entry in auxiliary do
@@ -90,9 +109,7 @@ function state.createState(adapterRecord: any, options: any): any
         })
     end
 
-    adapter.raw.freeze(stringMetatable)
-    adapter.raw.freeze(vectorMetatable)
-    adapter.raw.freeze(root)
+    sandbox.freeze(adapter, root, stringMetatable, vectorMetatable)
 
     local proxyMetatable = sandbox.createProxyMetatable(root)
     adapter.raw.freeze(proxyMetatable)

@@ -245,7 +245,7 @@ function thread.run(vm: any, module: any, environment: any, chunkName: string, a
     local record = newRecord(vm, environment, chunkName, true)
     local proto = module.protos[module.main + 1]
     local frame = execute.pushFrame(record.context, { proto = proto }, args, 0, -1, true)
-    frame.closure = execute.makeClosure(record.context, proto, {}, record.context.source)
+    frame.closure = execute.makeClosure(record.context, proto, {}, record.context.source, environment)
     record.context.calls = 1
     record.context.baseCalls = 1
     local value = register(record, function(): ...any
