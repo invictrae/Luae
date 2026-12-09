@@ -103,6 +103,11 @@ return {
         "tpack.luau",
         "vector_library.luau",
     },
+    hostBlobExcluded = {
+        { file = "coroutine.luau", reason = "Lune embeds 0.748, which lacks coroutine.finally" },
+        { file = "buffers.luau", reason = "0.748 buffer vector reads differ from 0.749" },
+        { file = "vector.luau", reason = "Lune exposes a read-only vector metatable" },
+    },
     gatingO2 = {
         "vector.luau",
         "vector_library.luau",
