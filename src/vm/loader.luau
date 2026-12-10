@@ -265,8 +265,8 @@ local function validateCode(
             end
             local aux = code[pc + 1]
             local count = aux % 256
-            -- The high bit marks the ipairs traversal; every other bit must be the variable count.
-            if count < 1 or (aux - count) % 2 ^ 31 ~= 0 then
+            local flag = aux - count
+            if count < 1 or (flag ~= 0 and flag ~= bytecode.FORGLOOP_IPAIRS_BIT) then
                 invalid("invalid FORGLOOP aux")
             end
             if a + 2 + count >= maxStack then

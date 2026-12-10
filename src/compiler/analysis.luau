@@ -7,37 +7,37 @@ local MUTABLE = "mutable"
 
 local visitStat
 
-local function declare(state, localVariable: any)
+local function declare(state: any, localVariable: any)
     localVariable.functionDepth = state.functionDepth
     localVariable.loopDepth = state.loopDepth
-    localVariable.owner = state.owner
+    localVariable.block = state.block
 end
 
-local function readLocal(state, localVariable: any, expr: any)
+local function recordUse(state: any, localVariable: any, expr: any)
     localVariable.lastUsed = expr
     if localVariable.functionDepth < state.functionDepth then
         localVariable.nonLexicalUse = true
     end
 end
 
-local function visitFunction(state, expr: any)
-    local savedOwner = state.owner
+local function visitFunction(state: any, expr: any)
+    local savedBlock = state.block
     local savedLoopDepth = state.loopDepth
     state.functionDepth += 1
     state.loopDepth = 0
-    state.owner = expr.body
+    state.block = expr.body
     for _, parameter in ipairs(expr.params) do
         declare(state, parameter)
     end
     for _, statement in ipairs(expr.body) do
         visitStat(state, statement)
     end
-    state.owner = savedOwner
+    state.block = savedBlock
     state.loopDepth = savedLoopDepth
     state.functionDepth -= 1
 end
 
-local function visitExpr(state, expr: any)
+local function visitExpr(state: any, expr: any)
     if expr == nil then
         return
     end
@@ -73,7 +73,7 @@ local function visitExpr(state, expr: any)
             visitExpr(state, value)
         end
     elseif kind == "Local" then
-        readLocal(state, expr.localVar, expr)
+        recordUse(state, expr.localVar, expr)
     elseif kind == "Global" then
         if expr.name == "getfenv" then
             state.getfenvUsed = true
@@ -83,11 +83,11 @@ local function visitExpr(state, expr: any)
     end
 end
 
-local function assignTarget(state, target: any)
+local function assignTarget(state: any, target: any)
     if target.kind == "Local" then
         local localVariable = target.localVar
         localVariable.written = true
-        readLocal(state, localVariable, target)
+        recordUse(state, localVariable, target)
     elseif target.kind == "Global" then
         state.globals[target.name] = WRITTEN
     else
@@ -95,13 +95,13 @@ local function assignTarget(state, target: any)
     end
 end
 
-local function visitBlock(state, body: { any })
-    local saved = state.owner
-    state.owner = body
+local function visitBlock(state: any, body: { any })
+    local saved = state.block
+    state.block = body
     for _, statement in ipairs(body) do
         visitStat(state, statement)
     end
-    state.owner = saved
+    state.block = saved
 end
 
 function visitStat(state: any, statement: any)
@@ -176,12 +176,12 @@ function visitStat(state: any, statement: any)
     end
 end
 
-function analysis.run(tree: any): any
+function analysis.run(tree: any): { globals: { [string]: string }, getfenvUsed: boolean, setfenvUsed: boolean }
     local state = {
         globals = { _G = MUTABLE },
         functionDepth = 0,
         loopDepth = 0,
-        owner = tree.body,
+        block = tree.body,
         getfenvUsed = false,
         setfenvUsed = false,
     }

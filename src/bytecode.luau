@@ -150,6 +150,9 @@ bytecode.CAPTURE = {
     UPVAL = 2,
 }
 
+-- FORGLOOP aux: loop variable count in the low byte, ipairs traversal flag in the high bit
+bytecode.FORGLOOP_IPAIRS_BIT = 2147483648
+
 -- JUMPXEQK aux: 24-bit constant index with the negation flag in the high bit
 bytecode.JUMP_EQUAL_CONSTANT_MASK = 16777215
 bytecode.JUMP_EQUAL_NOT_BIT = 2147483648
