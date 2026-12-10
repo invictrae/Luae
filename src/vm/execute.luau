@@ -1256,7 +1256,7 @@ function runFrames(context: any): any
                     local ok
                     ok, key, value = pcall(context.adapter.raw.next, state.target, registers[a + 2])
                     if not ok then
-                        raiseVm(context, errors.invalidKeyToNext())
+                        context.raiseUnlocated(errors.invalidKeyToNext())
                     end
                 elseif state.mode == "ipairs" then
                     key = registers[a + 2] + 1
