@@ -80,6 +80,11 @@ assert(
 assert(countOps("--!optimize 0\nreturn print", "GETIMPORT") == 0, "a header did not lower the level")
 assert(countOps("--!optimize 1\nreturn print", "GETIMPORT", { optimizationLevel = 0 }) == 1, "a header did not set O1")
 assert(countOps("--!optimize 2\n--!optimize 0\nreturn print", "GETIMPORT") == 0, "the last header did not win")
+assert(
+    countOps("--!optimize 9\nreturn print", "GETIMPORT", { optimizationLevel = 0 }) == 1,
+    "an out-of-range header was not clamped to O2"
+)
+assert(countOps("print(1)\n--!optimize 0\nreturn print", "GETIMPORT") >= 1, "a non-header comment overrode the level")
 assert(countOps("return math.abs(-1)", "FASTCALL1", { optimizationLevel = 0 }) == 0, "O0 emitted a FASTCALL")
 assert(countOps("return pcall(print)", "FASTPCALL", { optimizationLevel = 0 }) == 0, "O0 emitted FASTPCALL")
 
