@@ -216,11 +216,11 @@ local function validateCode(
                 invalid("jump target out of range")
             end
             pc += 1
-        elseif op >= OP.JUMPXEQKNIL and op <= OP.JUMPXEQKS then
+        elseif bytecode.isJumpEqual(op) then
             if pc == sizeCode then
                 invalid("missing " .. name .. " aux")
             end
-            local index = code[pc + 1] % 16777216
+            local index = bytecode.decodeJumpEqualAux(code[pc + 1])
             if op == OP.JUMPXEQKN then
                 if index >= sizeK or constantKinds[index + 1] ~= TAG.NUMBER then
                     invalid("JUMPXEQKN constant is not a number")
