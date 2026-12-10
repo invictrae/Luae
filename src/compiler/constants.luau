@@ -1,7 +1,4 @@
--- Constant folding and the table constant map for O1.
---
--- Only literals, locals and the properties of locals that never escape fold here. Nothing whose value an
--- environment can change does, so a getfenv or setfenv use can never cross a folded expression.
+-- Fold literals, locals and unescaped local tables into constants for O1; nothing an environment can change folds.
 local constants = {}
 
 local STRING_LIMIT = 4096
@@ -554,7 +551,7 @@ local function collectTableKinds(tree: any): { [any]: boolean }
     return kinds
 end
 
-function constants.run(tree: any): any
+function constants.run(tree: any): { [any]: any }
     local state = {
         values = {},
         locals = {},
@@ -564,7 +561,7 @@ function constants.run(tree: any): any
     for _, statement in ipairs(tree.body) do
         visitStat(state, statement)
     end
-    return state
+    return state.values
 end
 
 return constants

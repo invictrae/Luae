@@ -324,8 +324,10 @@ assert(
 do
     local equality = findOp("local x = ...\nif x == 1 then end", "JUMPXEQKN")
     local inequality = findOp("local x = ...\nif x ~= 1 then end", "JUMPXEQKN")
-    assert(equality ~= nil and equality.aux ~= nil and equality.aux >= 2 ^ 31, "an equality jump lost its flag")
-    assert(inequality ~= nil and inequality.aux ~= nil and inequality.aux < 2 ^ 31, "an inequality jump gained a flag")
+    assert(equality ~= nil and equality.aux ~= nil, "the equality jump lost its aux")
+    assert(inequality ~= nil and inequality.aux ~= nil, "the inequality jump lost its aux")
+    assert(select(2, bytecode.decodeJumpEqualAux(equality.aux)) == true, "an equality jump lost its flag")
+    assert(select(2, bytecode.decodeJumpEqualAux(inequality.aux)) == false, "an inequality jump gained a flag")
 end
 
 -- The jump keeps the generic comparison semantics, including NaN and negative zero.

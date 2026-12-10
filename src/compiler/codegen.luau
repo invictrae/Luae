@@ -517,7 +517,7 @@ function Codegen:compileCompareJump(node: any, negate: boolean): number
 
     local leftReg = self:compileExprAuto(left)
     if constant ~= nil then
-        local flip = if (op == "eq") == negate then 2147483648 else 0
+        local negated = (op == "eq") == negate
         local jumpOp
         local aux
         if constant.kind == "nil" then
@@ -535,7 +535,7 @@ function Codegen:compileCompareJump(node: any, negate: boolean): number
         end
         local label = builder:emitLabel()
         builder:emitAD(jumpOp, leftReg, 0)
-        builder:emitAux(aux + flip)
+        builder:emitAux(bytecode.encodeJumpEqualAux(aux, negated))
         self.regTop = mark
         return label
     end
@@ -1911,7 +1911,7 @@ function codegen.compile(tree: any, options: { debugLevel: number, optimizationL
     local instance = Codegen.new(options)
     instance.globals = analysis.run(tree)
     if instance.optimizationLevel >= 1 then
-        instance.constants = constants.run(tree).values
+        instance.constants = constants.run(tree)
         instance.tableShapes = shapes.run(tree)
     end
     return instance:compileChunk(tree)

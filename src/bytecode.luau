@@ -149,6 +149,22 @@ bytecode.CAPTURE = {
     UPVAL = 2,
 }
 
+-- JUMPXEQK aux: a 24-bit constant index with the negation flag in the high bit.
+bytecode.JUMP_EQUAL_CONSTANT_MASK = 16777215
+bytecode.JUMP_EQUAL_NOT_BIT = 2147483648
+
+function bytecode.isJumpEqual(op: number): boolean
+    return op >= OP.JUMPXEQKNIL and op <= OP.JUMPXEQKS
+end
+
+function bytecode.encodeJumpEqualAux(index: number, negated: boolean): number
+    return index + (if negated then bytecode.JUMP_EQUAL_NOT_BIT else 0)
+end
+
+function bytecode.decodeJumpEqualAux(aux: number): (number, boolean)
+    return aux % (bytecode.JUMP_EQUAL_CONSTANT_MASK + 1), aux >= bytecode.JUMP_EQUAL_NOT_BIT
+end
+
 function bytecode.describe(op: number): any?
     return INSTRUCTIONS[op + 1]
 end
