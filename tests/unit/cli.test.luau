@@ -12,6 +12,12 @@ if not fs.isDir(DIRECTORY) then
     fs.writeDir(DIRECTORY)
 end
 
+local function remove(path: string)
+    if fs.isFile(path) then
+        fs.removeFile(path)
+    end
+end
+
 local function cli(arguments: { string }): any
     local params = { "run", CLI }
     for _, argument in arguments do
@@ -54,6 +60,9 @@ for _, name in { "run", "compile", "repl", "Exit codes" } do
     assert(help.stdout:find(name, 1, true) ~= nil, "help does not mention " .. name)
 end
 
+local shortHelp = cli({ "-h" })
+assert(shortHelp.code == 0 and shortHelp.stdout == help.stdout, "-h did not match --help")
+
 -- Usage errors exit 2 with usage text on stderr.
 local function assertUsage(result: any, label: string)
     assert(result.code == 2, label .. " did not exit 2")
@@ -89,9 +98,7 @@ local unreadable = cli({ "run", DIRECTORY .. "/missing.luau" })
 assert(unreadable.code == 1, "a missing path did not exit 1")
 
 -- Compile writes <input>.luac by default, never to stdout, and honours -o.
-if fs.isFile(DEFAULT_OUTPUT) then
-    fs.removeFile(DEFAULT_OUTPUT)
-end
+remove(DEFAULT_OUTPUT)
 local compiled = cli({ "compile", DIRECTORY .. "/compiled.luau" })
 assert(compiled.code == 0, "compile failed: " .. compiled.stderr)
 assert(compiled.stdout == "", "compile wrote to stdout")
@@ -100,9 +107,7 @@ local chunk = fs.readFile(DEFAULT_OUTPUT)
 assert(chunk:byte(1) == 14 and chunk:byte(2) == 3, "the output is not a v14 module chunk")
 assert(runModuleChunk(chunk):gsub("%s+$", "") == "compiled", "the compiled chunk did not run")
 
-if fs.isFile(CUSTOM_OUTPUT) then
-    fs.removeFile(CUSTOM_OUTPUT)
-end
+remove(CUSTOM_OUTPUT)
 local custom = cli({ "compile", "-g0", DIRECTORY .. "/compiled.luau", "-o", CUSTOM_OUTPUT })
 assert(custom.code == 0, "compile -o failed: " .. custom.stderr)
 assert(custom.stdout == "", "compile -o wrote to stdout")
@@ -115,9 +120,7 @@ assert(zero.code == 0 and two.code == 0, "compile with -O failed")
 assert(fs.readFile(DIRECTORY .. "/o0.luac") ~= fs.readFile(DIRECTORY .. "/o2.luac"), "-O did not reach the compiler")
 
 -- Compile errors exit 1 and write no output file.
-if fs.isFile(MISSING_OUTPUT) then
-    fs.removeFile(MISSING_OUTPUT)
-end
+remove(MISSING_OUTPUT)
 local failed = cli({ "compile", DIRECTORY .. "/syntax.luau", "-o", MISSING_OUTPUT })
 assert(failed.code == 1, "a compile error did not exit 1")
 assert(failed.stdout == "", "a compile error wrote to stdout")
