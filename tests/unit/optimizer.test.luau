@@ -643,6 +643,23 @@ return cleared, table.concat(seen, ",")
     assert(zero[1] == true and one[1] == true, "clearing entries during pairs failed")
     assert(zero[2] == one[2], "iteration differs: " .. tostring(zero[2]) .. " vs " .. tostring(one[2]))
 end
+do
+    -- A capability keeps the environment safe, so the fast prep must still verify the generator it was handed.
+    local empty = function()
+        return function() end
+    end
+    for _, name in ipairs({ "pairs", "ipairs" }) do
+        local state = newState()
+        local script = assert(
+            state:createScript(
+                "local t = { a = 1 }\nlocal count = 0\nfor k in " .. name .. "(t) do count += 1 end\nreturn count",
+                { chunkName = "=case", capabilities = { [name] = empty } }
+            )
+        )
+        local results = table.pack(script:run())
+        assert(results[1] == true and results[2] == 0, "a capability-shadowed " .. name .. " was fast-iterated")
+    end
+end
 
 -- Local and closure rewrites leave tracebacks on the same lines.
 do
