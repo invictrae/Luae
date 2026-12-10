@@ -417,13 +417,14 @@ exhaustion("local debug table", table.concat(manyLocals, "\n"), 201, "exceeded l
 local upvalueOuterLocals = {}
 local innerReads = { "local s = 0" }
 for index = 1, 200 do
-    upvalueOuterLocals[index] = "local a" .. index .. " = " .. index
+    -- Empty tables keep the reads live: a foldable initializer would drop them from the upvalue list.
+    upvalueOuterLocals[index] = "local a" .. index .. " = {}"
     innerReads[#innerReads + 1] = "s += a" .. index
 end
 innerReads[#innerReads + 1] = "s += b1 + b2"
 innerReads[#innerReads + 1] = "return s"
 local upvalueSource = table.concat(upvalueOuterLocals, "\n")
-    .. "\nlocal function mid()\nlocal b1 = 1 local b2 = 2\nlocal function inner()\n"
+    .. "\nlocal function mid()\nlocal b1 = {} local b2 = {}\nlocal function inner()\n"
     .. table.concat(innerReads, "\n")
     .. "\nend return inner end return mid"
 exhaustion("upvalue", upvalueSource, 202, "exceeded limit 200")

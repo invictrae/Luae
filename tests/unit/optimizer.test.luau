@@ -168,12 +168,227 @@ do
     assert(instruction ~= nil and instruction.a == 59, "bit32.extract did not use the EXTRACTK form")
 end
 
+-- Constant folding emits the folded value directly, and O0 keeps the plain expression.
+do
+    local instruction = findOp("local x = 1 + 2\nreturn x", "LOADN")
+    assert(instruction ~= nil and instruction.d == 3, "an arithmetic constant was not folded")
+    assert(countOps("local x = 1 + 2\nreturn x", "ADD") == 0, "a folded addition kept its ADD")
+    assert(countOps("local x = 1 + 2\nreturn x", "ADD", { optimizationLevel = 0 }) == 1, "O0 folded an addition")
+end
+do
+    local proto = compileProto('local x = "ab" .. "cd"\nreturn x')
+    local folded = nil
+    local concats = 0
+    for _, instruction in ipairs(instructions(proto)) do
+        if instruction.name == "CONCAT" then
+            concats += 1
+        elseif instruction.name == "LOADK" and proto.constants[instruction.d + 1] == "abcd" then
+            folded = true
+        end
+    end
+    assert(folded and concats == 0, "a string concatenation was not folded")
+end
+do
+    local under = ('local a = "%s"\nlocal b = "%s"\nreturn a .. b'):format(("x"):rep(2048), ("y"):rep(2048))
+    local over = ('local a = "%s"\nlocal b = "%s"\nreturn a .. b'):format(("x"):rep(2049), ("y"):rep(2048))
+    assert(countOps(under, "CONCAT") == 0, "a concatenation at the string limit was not folded")
+    assert(countOps(over, "CONCAT") == 1, "a concatenation over the string limit was folded")
+end
+assert(countOps("return not nil", "NOT") == 0, "a constant not was not folded")
+assert(countOps("return not nil", "NOT", { optimizationLevel = 0 }) == 1, "O0 folded a constant not")
+assert(countOps("local a = 2\nlocal b = 3\nreturn a * b", "MUL") == 0, "constant locals were not propagated")
+assert(countOps("if 1 < 2 then\nreturn 1\nend", "JUMPIF") == 0, "a constant condition kept its jump")
+assert(countOps("local x = if 1 then 2 else 3\nreturn x", "JUMPIF") == 0, "a constant if-else expression kept its jump")
+
+-- Environment-dependent values never fold: a getfenv or setfenv use cannot turn a library member into a constant.
+do
+    local source = "local p = math.pi\nlocal j = getfenv\nreturn p, j"
+    -- One import for math.pi and one for getfenv; a folded math.pi would leave a bare LOADK.
+    assert(countOps(source, "GETIMPORT") == 2, "math.pi folded across a getfenv use")
+end
+do
+    local source = "local p = math.pi\nlocal j = setfenv\nlocal x = 1 + 2\nreturn p, j, x"
+    assert(findOp(source, "LOADN") ~= nil and findOp(source, "LOADN").d == 3, "setfenv blocked literal folding")
+    assert(countOps(source, "GETIMPORT") == 2, "math.pi folded across a setfenv use")
+end
+
+-- Record-only table literals become templates that DUPTABLE clones.
+assert(countOps("return { a = 1, b = 's' }", "DUPTABLE") == 1, "a record table did not use a template")
+assert(countOps("return { a = 1, b = 's' }", "SETTABLEKS") == 0, "a prefilled template still assigned its keys")
+assert(countOps("return { a = f() }", "SETTABLEKS") == 1, "a blank template slot lost its assignment")
+assert(countOps("return { 1, 2, a = 3 }", "DUPTABLE") == 0, "a mixed table used a template")
+assert(countOps("return { [1] = 1, [2] = 2 }", "DUPTABLE") == 0, "an indexed table used a template")
+do
+    local fields = {}
+    for index = 1, 33 do
+        fields[index] = "k" .. index .. " = " .. index
+    end
+    local source = "return { " .. table.concat(fields, ", ") .. " }"
+    assert(countOps(source, "DUPTABLE") == 0, "a template over 32 entries was emitted")
+end
+do
+    local proto = compileProto(
+        "local a = { x = 1, y = 2 }\nlocal b = { x = 1, y = 2 }\nlocal c = { x = 3, y = 2 }\nreturn a, b, c"
+    )
+    local ids = {}
+    for _, instruction in ipairs(instructions(proto)) do
+        if instruction.name == "DUPTABLE" then
+            ids[#ids + 1] = instruction.d
+        end
+    end
+    assert(#ids == 3, "the three templates were not all emitted")
+    assert(ids[1] == ids[2], "identical templates did not dedupe")
+    assert(ids[1] ~= ids[3], "templates with different values deduped")
+end
+-- A duplicate key keeps the position of its first appearance and the value of its first non-constant.
+do
+    local proto = compileProto("return { x = 1, y = f(), x = 2 }")
+    local template = nil
+    for _, instruction in ipairs(instructions(proto)) do
+        if instruction.name == "DUPTABLE" then
+            template = proto.constants[instruction.d + 1]
+        end
+    end
+    assert(template ~= nil, "the duplicate-key table did not use a template")
+    local order = {}
+    for key, value in pairs(template) do
+        order[#order + 1] = key .. "=" .. tostring(value)
+    end
+    table.sort(order)
+    assert(table.concat(order, ",") == "x=2,y=0", "the template serialised the wrong entries")
+end
+
+-- A clone is a fresh table, so mutating one literal never reaches the shared template.
+do
+    local results = assert(run(
+        [[
+local function make() return { x = 1 } end
+local first = make()
+local second = make()
+first.x = 2
+return second.x
+]],
+        { optimizationLevel = 1 }
+    ))
+    assert(results[1] == 1, "a template clone shared its table between executions")
+end
+
+-- Predicted shapes feed NEWTABLE: array bounds and hash fields are hints only.
+do
+    local instruction = findOp("local t = {}\nfor i = 1, 4 do t[i] = i end\nreturn t", "NEWTABLE")
+    assert(instruction ~= nil and instruction.aux == 4, "the array shape hint is wrong")
+end
+do
+    local instruction = findOp("local t = {}\nt.x = 1\nt.y = 2\nreturn t", "NEWTABLE")
+    assert(instruction ~= nil and instruction.b == 2, "the hash shape hint is wrong")
+end
+do
+    local instruction = findOp("local t = setmetatable({}, {})\nt[1] = 1\nreturn t", "NEWTABLE")
+    assert(instruction ~= nil and instruction.aux == 1, "a setmetatable hint was not predicted")
+end
+do
+    local instruction = findOp("local t = {}\nt[1] = 1\nt[3] = 3\nreturn t", "NEWTABLE")
+    assert(instruction ~= nil and instruction.aux == 1, "a gap in the keys stopped the array prediction")
+end
+do
+    local instruction = findOp("local t = {}\nt[2] = 2\nreturn t", "NEWTABLE")
+    assert(instruction ~= nil and instruction.aux == 0, "a non-sequential key was treated as an array")
+end
+
+-- Equality against a folded constant uses the dedicated jump, with the negation flag and kind it needs.
+local function jumpKindOps(source: string): { string }
+    local names = {}
+    for _, instruction in ipairs(instructions(compileProto(source))) do
+        if instruction.name:sub(1, 8) == "JUMPXEQK" then
+            names[#names + 1] = instruction.name
+        end
+    end
+    return names
+end
+assert(
+    countOps("local x = ...\nif x == 1 then end", "JUMPIFEQ")
+            + countOps("local x = ...\nif x == 1 then end", "JUMPIFNOTEQ")
+        == 0,
+    "a numeric constant kept the generic jump"
+)
+assert(jumpKindOps("local x = ...\nif x == 1 then end")[1] == "JUMPXEQKN", "a number did not use JUMPXEQKN")
+assert(jumpKindOps("local x = ...\nif x == 's' then end")[1] == "JUMPXEQKS", "a string did not use JUMPXEQKS")
+assert(jumpKindOps("local x = ...\nif x == true then end")[1] == "JUMPXEQKB", "a boolean did not use JUMPXEQKB")
+assert(jumpKindOps("local x = ...\nif x == nil then end")[1] == "JUMPXEQKNIL", "nil did not use JUMPXEQKNIL")
+assert(jumpKindOps("local x = ...\nif 1 == x then end")[1] == "JUMPXEQKN", "a left-hand constant missed the jump")
+assert(countOps("local x = ...\nif x == 1 + 1 then end", "JUMPXEQKN") == 1, "a folded right side missed the jump")
+assert(
+    countOps("local x = ...\nlocal t = {}\nif x == t.a then end", "JUMPIFNOTEQ") == 1,
+    "an unknown right side lost the generic jump"
+)
+do
+    local equality = findOp("local x = ...\nif x == 1 then end", "JUMPXEQKN")
+    local inequality = findOp("local x = ...\nif x ~= 1 then end", "JUMPXEQKN")
+    assert(equality ~= nil and equality.aux ~= nil and equality.aux >= 2 ^ 31, "an equality jump lost its flag")
+    assert(inequality ~= nil and inequality.aux ~= nil and inequality.aux < 2 ^ 31, "an inequality jump gained a flag")
+end
+
+-- The jump keeps the generic comparison semantics, including NaN and negative zero.
+do
+    local source = [[
+local nan = 0/0
+local zero = 0
+local negative = -0.0
+local x = ...
+return x == nil, x == true, x == 1, x ~= 1, x == "s", 1 == x, nan == nan, zero == negative, negative == zero
+]]
+    local zeroResults = assert(run(source, { optimizationLevel = 0 }))
+    local oneResults = assert(run(source, { optimizationLevel = 1 }))
+    for index = 1, 9 do
+        assert(zeroResults[index] == oneResults[index], "a comparison differs at index " .. index)
+    end
+    assert(oneResults[1] == true and oneResults[2] == false, "the nil and boolean comparisons are wrong")
+    assert(oneResults[3] == false and oneResults[4] == true, "the numeric comparisons are wrong")
+    assert(oneResults[5] == false and oneResults[6] == false, "the string comparison is wrong")
+    assert(oneResults[7] == false, "NaN matched NaN")
+    assert(oneResults[8] == true and oneResults[9] == true, "negative zero did not match zero")
+end
+
+-- Templates and folds change no values or first error lines.
+do
+    local source = [[
+local t = { a = 1, b = "s", c = true }
+local out = {}
+for key in pairs(t) do out[#out + 1] = key end
+table.sort(out)
+return t.a, t.b, t.c, table.concat(out, ","), "a" .. "b", 1 + 2, not nil
+]]
+    local zero = assert(run(source, { optimizationLevel = 0 }))
+    local one = assert(run(source, { optimizationLevel = 1 }))
+    for index = 1, zero.n do
+        assert(zero[index] == one[index], "O0 and O1 disagree at index " .. index)
+    end
+    local pairSource = [[
+local t = { a = 1, b = 2, c = 3, d = 4 }
+local out = {}
+for key in pairs(t) do out[#out + 1] = key end
+return table.concat(out, ",")
+]]
+    assert(
+        assert(run(pairSource, { optimizationLevel = 0 }))[1] == assert(run(pairSource, { optimizationLevel = 1 }))[1],
+        "a template materialised in a different key order"
+    )
+    local errorSource = "local t = { a = 1 }\nreturn t.a.b"
+    local zeroError = select(2, run(errorSource, { optimizationLevel = 0 }))
+    local oneError = select(2, run(errorSource, { optimizationLevel = 1 }))
+    assert(zeroError ~= nil and oneError ~= nil, "the erroring script succeeded")
+    assert(zeroError == oneError, "first error lines differ:\n" .. tostring(zeroError) .. "\n" .. tostring(oneError))
+end
+
 -- Compiling the same source twice at O1 is byte-identical.
 local twiceSource = [[
 local m = math
 math_replacement = nil
 local total = m.max(1, 2, 3)
-return total, math.pi, pcall(function() return m.abs(-1) end), print
+local template = { a = 1, b = "s", c = true }
+local values = {}
+for i = 1, 4 do values[i] = template.a + i end
+return total, math.pi, pcall(function() return m.abs(-1) end), print, template, values, 1 + 2, "a" .. "b"
 ]]
 assert(Luae.compile(twiceSource) == Luae.compile(twiceSource), "two O1 compilations differ")
 

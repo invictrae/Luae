@@ -1,7 +1,9 @@
 local Builder = require("./builder")
 local analysis = require("./analysis")
 local bytecode = require("../bytecode")
+local constants = require("./constants")
 local registry = require("../stdlib/registry")
+local shapes = require("./shapes")
 
 local codegen = {}
 
@@ -345,6 +347,8 @@ function Codegen.new(options: { debugLevel: number, optimizationLevel: number? }
         builder = Builder.new(),
         debugLevel = options.debugLevel,
         optimizationLevel = options.optimizationLevel or 1,
+        constants = {},
+        tableShapes = {},
         globals = {},
         line = 1,
         regTop = 0,
@@ -494,9 +498,50 @@ end
 
 function Codegen:compileCompareJump(node: any, negate: boolean): number
     local mark = self.regTop
+    local builder = self.builder
+    local op = node.op
+    local left = node.left
+    local right = node.right
+
+    -- Equality against a folded constant uses the dedicated jump, taking the constant from either side.
+    local constant = nil
+    if op == "eq" or op == "ne" then
+        constant = self.constants[right]
+        if constant == nil then
+            constant = self.constants[left]
+            if constant ~= nil then
+                left, right = right, left
+            end
+        end
+    end
+
+    local leftReg = self:compileExprAuto(left)
+    if constant ~= nil then
+        local flip = if (op == "eq") == negate then 2147483648 else 0
+        local jumpOp
+        local aux
+        if constant.kind == "nil" then
+            jumpOp = OP.JUMPXEQKNIL
+            aux = 0
+        elseif constant.kind == "boolean" then
+            jumpOp = OP.JUMPXEQKB
+            aux = if constant.value then 1 else 0
+        elseif constant.kind == "number" then
+            jumpOp = OP.JUMPXEQKN
+            aux = builder:addConstantNumber(constant.value)
+        else
+            jumpOp = OP.JUMPXEQKS
+            aux = builder:addConstantString(constant.value)
+        end
+        local label = builder:emitLabel()
+        builder:emitAD(jumpOp, leftReg, 0)
+        builder:emitAux(aux + flip)
+        self.regTop = mark
+        return label
+    end
+
     local jumpOp
     local swapped = false
-    local op = node.op
     if op == "eq" then
         jumpOp = if negate then OP.JUMPIFNOTEQ else OP.JUMPIFEQ
     elseif op == "ne" then
@@ -513,11 +558,10 @@ function Codegen:compileCompareJump(node: any, negate: boolean): number
         swapped = true
     end
 
-    local left = self:compileExprAuto(node.left)
-    local right = self:compileExprAuto(node.right)
-    local label = self.builder:emitLabel()
-    self.builder:emitAD(jumpOp, if swapped then right else left, 0)
-    self.builder:emitAux(if swapped then left else right)
+    local rightReg = self:compileExprAuto(right)
+    local label = builder:emitLabel()
+    builder:emitAD(jumpOp, if swapped then rightReg else leftReg, 0)
+    builder:emitAux(if swapped then leftReg else rightReg)
     self.regTop = mark
     return label
 end
@@ -960,17 +1004,17 @@ function Codegen:compileCall(node: any, target: number, count: number, multret: 
 end
 
 function Codegen:constantTruth(node: any): boolean?
-    local kind = node.kind
-    if kind == "Nil" then
-        return false
-    elseif kind == "Boolean" then
-        return node.value
-    elseif kind == "Number" or kind == "String" then
-        return true
-    elseif kind == "Group" then
-        return self:constantTruth(node.expr)
+    local constant = self.constants[node]
+    if constant == nil then
+        return nil
     end
-    return nil
+    if constant.kind == "nil" then
+        return false
+    end
+    if constant.kind == "boolean" then
+        return constant.value
+    end
+    return true
 end
 
 function Codegen:compileConditionValue(node: any, target: number?, jumps: { number }, onlyTruth: boolean)
@@ -1041,19 +1085,108 @@ function Codegen:compileConditionValue(node: any, target: number?, jumps: { numb
     self.regTop = mark
 end
 
+function Codegen:constantIndex(expression: any): number
+    local constant = self.constants[expression]
+    if constant == nil then
+        return -1
+    end
+    local builder = self.builder
+    if constant.kind == "nil" then
+        return builder:addConstantNil()
+    elseif constant.kind == "boolean" then
+        return builder:addConstantBoolean(constant.value)
+    elseif constant.kind == "number" then
+        return builder:addConstantNumber(constant.value)
+    end
+    return builder:addConstantString(constant.value)
+end
+
 function Codegen:compileTable(node: any, target: number)
+    local builder = self.builder
+    local items = node.items
+
+    -- An empty literal carries the predicted shape of the assignments that fill it later.
+    if #items == 0 then
+        local shape = self.tableShapes[node] or { hashSize = 0, arraySize = 0 }
+        builder:emitABC(OP.NEWTABLE, target, encodeHashSize(shape.hashSize), 0)
+        builder:emitAux(shape.arraySize)
+        return
+    end
+
     local arrayCount = 0
     local hashCount = 0
-    for _, item in ipairs(node.items) do
+    local recordCount = 0
+    for _, item in ipairs(items) do
         if item.itemKind == "list" then
             arrayCount += 1
         else
             hashCount += 1
+            if item.itemKind == "record" then
+                recordCount += 1
+            end
         end
     end
 
-    self.builder:emitABC(OP.NEWTABLE, target, encodeHashSize(hashCount), 0)
-    self.builder:emitAux(arrayCount)
+    -- Explicitly sequential numeric keys [1], [2], ... allocate as an array, matching insertion order.
+    local indexCount = 0
+    if arrayCount == 0 and hashCount > 0 then
+        for _, item in ipairs(items) do
+            local key = self.constants[item.key]
+            if key ~= nil and key.kind == "number" and key.value == indexCount + 1 then
+                indexCount += 1
+            end
+        end
+        if hashCount == recordCount + indexCount then
+            hashCount = recordCount
+        else
+            indexCount = 0
+        end
+    end
+
+    -- All-record literals become a template constant that DUPTABLE clones.
+    local templatePositions = nil
+    local templateValues = nil
+    if arrayCount == 0 and indexCount == 0 and hashCount == recordCount and recordCount >= 1 and recordCount <= 32 then
+        local positions = {}
+        local keys = {}
+        local values = {}
+        for _, item in ipairs(items) do
+            local keyId = builder:addConstantString(item.key.value)
+            local position = positions[keyId]
+            -- A key first assigned a non-constant keeps its blank: every assignment is emitted for it.
+            if position == nil or values[position] ~= -1 then
+                local valueId = self:constantIndex(item.value)
+                if position == nil then
+                    positions[keyId] = #keys + 1
+                    keys[#keys + 1] = keyId
+                    values[#values + 1] = valueId
+                else
+                    values[position] = valueId
+                end
+            end
+        end
+        local hasConstants = false
+        for _, value in ipairs(values) do
+            if value >= 0 then
+                hasConstants = true
+                break
+            end
+        end
+        local id = builder:addConstantTable({ keys = keys, constants = values, hasConstants = hasConstants })
+        if id < 32768 then
+            builder:emitAD(OP.DUPTABLE, target, id)
+            templatePositions = positions
+            templateValues = values
+        else
+            builder:emitABC(OP.NEWTABLE, target, encodeHashSize(recordCount), 0)
+            builder:emitAux(0)
+        end
+    else
+        local last = items[#items]
+        local trailingVarargs = last.itemKind == "list" and last.value.kind == "Vararg"
+        builder:emitABC(OP.NEWTABLE, target, encodeHashSize(hashCount), 0)
+        builder:emitAux(arrayCount - (if trailingVarargs then 1 else 0) + indexCount)
+    end
 
     local mark = self.regTop
     local chunkSize = math.min(16, arrayCount)
@@ -1068,18 +1201,18 @@ function Codegen:compileTable(node: any, target: number)
         if current == 0 then
             return
         end
-        self.builder:emitABC(OP.SETLIST, target, chunk, if multret then 0 else current + 1)
-        self.builder:emitAux(arrayIndex)
+        builder:emitABC(OP.SETLIST, target, chunk, if multret then 0 else current + 1)
+        builder:emitAux(arrayIndex)
         if not multret then
             arrayIndex += current
         end
         current = 0
     end
 
-    for index, item in ipairs(node.items) do
+    for index, item in ipairs(items) do
         if item.itemKind == "list" then
             local slot = chunk + current
-            local isLast = index == #node.items
+            local isLast = index == #items
             if isLast then
                 local valueMark = self.regTop
                 self.regTop = slot + 1
@@ -1099,19 +1232,24 @@ function Codegen:compileTable(node: any, target: number)
             flush(false)
             local valueMark = self.regTop
             if item.itemKind == "record" then
-                local value = self:compileExprAuto(item.value)
-                self:setLine(item.line)
-                self.builder:emitABC(OP.SETTABLEKS, value, target, 0)
-                self.builder:emitAux(self.builder:addConstantString(item.key.value))
+                local keyId = builder:addConstantString(item.key.value)
+                local position = if templatePositions ~= nil then templatePositions[keyId] else nil
+                -- The template already holds a constant value for this key, so it needs no assignment.
+                if position == nil or templateValues[position] < 0 then
+                    local value = self:compileExprAuto(item.value)
+                    self:setLine(item.line)
+                    builder:emitABC(OP.SETTABLEKS, value, target, 0)
+                    builder:emitAux(keyId)
+                end
             else
                 local key = self:compileExprAuto(item.key)
                 local value = self:compileExprAuto(item.value)
                 self:setLine(item.line)
                 local number = item.key.kind == "Number" and item.key.value or nil
                 if number ~= nil and number >= 1 and number <= 256 and math.floor(number) == number then
-                    self.builder:emitABC(OP.SETTABLEN, value, target, number - 1)
+                    builder:emitABC(OP.SETTABLEN, value, target, number - 1)
                 else
-                    self.builder:emitABC(OP.SETTABLE, value, target, key)
+                    builder:emitABC(OP.SETTABLE, value, target, key)
                 end
             end
             self.regTop = valueMark
@@ -1120,11 +1258,43 @@ function Codegen:compileTable(node: any, target: number)
 
     self.regTop = mark
 end
+function Codegen:compileConstant(constant: any, target: number)
+    local builder = self.builder
+    local kind = constant.kind
+    if kind == "nil" then
+        builder:emitABC(OP.LOADNIL, target, 0, 0)
+    elseif kind == "boolean" then
+        builder:emitABC(OP.LOADB, target, if constant.value then 1 else 0, 0)
+    elseif kind == "number" then
+        local value = constant.value
+        -- Negative zero needs the constant table so its sign survives the round trip.
+        if
+            value >= -32768
+            and value <= 32767
+            and math.floor(value) == value
+            and not (value == 0 and 1 / value == -math.huge)
+        then
+            builder:emitAD(OP.LOADN, target, value)
+        else
+            builder:emitAD(OP.LOADK, target, builder:addConstantNumber(value))
+        end
+    elseif kind == "string" then
+        builder:emitAD(OP.LOADK, target, builder:addConstantString(constant.value))
+    else
+        fail(self.line, "table constants have no direct value")
+    end
+end
 
 function Codegen:compileExpr(node: any, target: number)
     self:emitLine(node)
     local kind = node.kind
     local builder = self.builder
+
+    local constant = self.constants[node]
+    if constant ~= nil then
+        self:compileConstant(constant, target)
+        return
+    end
 
     if kind == "Group" then
         self:compileExpr(node.expr, target)
@@ -1740,6 +1910,10 @@ end
 function codegen.compile(tree: any, options: { debugLevel: number, optimizationLevel: number? }): string
     local instance = Codegen.new(options)
     instance.globals = analysis.run(tree)
+    if instance.optimizationLevel >= 1 then
+        instance.constants = constants.run(tree).values
+        instance.tableShapes = shapes.run(tree)
+    end
     return instance:compileChunk(tree)
 end
 
