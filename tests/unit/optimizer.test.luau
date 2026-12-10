@@ -609,6 +609,23 @@ return make() == make()
     assert(assert(run(source, { optimizationLevel = 1 }))[1] == true, "a diamond closure was not shared")
 end
 do
+    -- A shared closure keeps its parent's upvalue cell, so a write after the inner closure was built is visible.
+    local source = [[
+local w
+local function f(x)
+    return function(y)
+        return function(z) return w + x + y + z end
+    end
+end
+local g = f(10)
+w = 1.345
+return g(20)(30), 60 + w
+]]
+    local zero, one = runBoth(source)
+    assert(zero[1] == zero[2], "the multi-level capture failed at O0")
+    assert(one[1] == one[2], "the multi-level capture lost a later write")
+end
+do
     -- A captured local can reuse a register freed before the loop, and the loop must still close it every iteration.
     local source = [[
 local dead = ...

@@ -533,15 +533,15 @@ local function captureSlot(capture: number): number
     return math.floor(capture / 65536) % 256
 end
 
--- A shared closure can only take a value or an outer upvalue; a register capture would need a cell.
-local function captureValue(registers: { any }, metadata: any, capture: number): any
+-- A value capture becomes its own closed cell, while an outer upvalue must share the parent's cell.
+local function captureCell(registers: { any }, metadata: any, capture: number): any
     local kind = captureKind(capture)
     if kind == CAPTURE.VAL then
-        return registers[captureSlot(capture)]
+        return { open = false, value = registers[captureSlot(capture)] }
     elseif kind == CAPTURE.UPVAL then
-        return readCell(metadata.upvalues[captureSlot(capture) + 1])
+        return metadata.upvalues[captureSlot(capture) + 1]
     end
-    error("luae: DUPCLOSURE captured a register by reference", 0)
+    error("luae: a shared closure captured a register by reference", 0)
 end
 
 local function closeCells(frame: any, offset: number)
@@ -1007,7 +1007,7 @@ function runFrames(context: any): any
                 if captureKind(capture) == CAPTURE.REF then
                     upvalues[index] = getCell(frame, captureSlot(capture))
                 else
-                    upvalues[index] = { open = false, value = captureValue(registers, metadata, capture) }
+                    upvalues[index] = captureCell(registers, metadata, capture)
                 end
                 capturePc += 1
             end
@@ -1023,8 +1023,19 @@ function runFrames(context: any): any
                 -- The candidate lands in its register first, so a self-recursive closure compares against itself.
                 registers[a] = closure
                 for index = 1, child.nups do
-                    local value = captureValue(registers, metadata, code[pc + index])
-                    if not rawequal(context.closures[closure].upvalues[index].value, value) then
+                    local capture = code[pc + index]
+                    local kind = captureKind(capture)
+                    local slot = captureSlot(capture)
+                    local stored = context.closures[closure].upvalues[index]
+                    local same
+                    if kind == CAPTURE.VAL then
+                        same = not stored.open and rawequal(stored.value, registers[slot])
+                    elseif kind == CAPTURE.UPVAL then
+                        same = rawequal(stored, metadata.upvalues[slot + 1])
+                    else
+                        error("luae: a shared closure captured a register by reference", 0)
+                    end
+                    if not same then
                         reuse = false
                         break
                     end
@@ -1037,7 +1048,7 @@ function runFrames(context: any): any
                 closure = makeClosure(context, child, upvalues, frame.source, environment)
                 registers[a] = closure
                 for index = 1, child.nups do
-                    upvalues[index] = { open = false, value = captureValue(registers, metadata, code[pc + index]) }
+                    upvalues[index] = captureCell(registers, metadata, code[pc + index])
                 end
                 -- Only the first capture set is compared later; a mismatch always duplicates.
                 if firstCapture then
