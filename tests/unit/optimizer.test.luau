@@ -258,6 +258,23 @@ do
     assert(table.concat(order, ",") == "x=2,y=0", "the template serialised the wrong entries")
 end
 
+-- a shape's dedupe key must not clash with another shape that serializes to the same ids
+do
+    local source = [[
+local f = function() return 1 end
+local a = { x = f(), y = f() }
+local b = { x = "y" }
+local count = 0
+for _ in pairs(b) do count += 1 end
+return a.x, a.y, b.x, b.y, count
+]]
+    local zero = assert(run(source, { optimizationLevel = 0 }))
+    local one = assert(run(source, { optimizationLevel = 1 }))
+    for index = 1, 5 do
+        assert(zero[index] == one[index], "two shapes shared one template at index " .. index)
+    end
+end
+
 -- clones are fresh tables, so mutating one literal never touches the shared template
 do
     local results = assert(run(
