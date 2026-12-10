@@ -1,4 +1,4 @@
-local stdio = require("@lune/stdio")
+local hostPrint = print
 
 -- selene's Luau definitions predate host vector members.
 local hostVector: any = vector
@@ -163,8 +163,9 @@ return {
         newproxy = newproxy,
     },
     output = {
+        -- The host stdio.write yields, which a VM thread cannot survive, so print synchronously instead.
         write = function(text: string)
-            stdio.write(text)
+            hostPrint(if text:sub(-1) == "\n" then text:sub(1, -2) else text)
         end,
     },
     thread = {
