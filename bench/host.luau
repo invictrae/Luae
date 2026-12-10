@@ -3,14 +3,12 @@ local fs = require("@lune/fs")
 local luau = require("@lune/luau")
 local process = require("@lune/process")
 
+local protocol = require("./protocol")
+
 local path = process.args[1]
 if path == nil then
     print("FAIL\tno blob path")
     process.exit(0)
-end
-
-local function oneLine(text: any): string
-    return (tostring(text):gsub("[\r\n\t]+", " "))
 end
 
 local environment = setmetatable({}, { __index = getfenv(0) })
@@ -22,13 +20,13 @@ local ok, chunk = pcall(luau.load, fs.readFile(path), {
     injectGlobals = false,
 })
 if not ok then
-    print("FAIL\t" .. oneLine(chunk))
+    print("FAIL\t" .. protocol.oneLine(chunk))
     process.exit(0)
 end
 
 local results = table.pack(pcall(chunk))
 if not results[1] then
-    print("FAIL\t" .. oneLine(results[2]))
+    print("FAIL\t" .. protocol.oneLine(results[2]))
     process.exit(0)
 end
 

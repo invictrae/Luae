@@ -1,24 +1,23 @@
--- Compiles each requested level once, then runs each level in an isolated child.
+-- Compiles each requested level once per timing sample, then runs each level in an isolated child.
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 
 local Luae = require("../src")
+local benchProcess = require("./process")
+local protocol = require("./protocol")
 
 local mode = process.args[1]
 local path = process.args[2]
 local order = process.args[3] or "O1,O0,O2"
+local caseTimeout = tonumber(process.args[4]) or 120
 
 if mode ~= "ours" then
     print("FAIL\tunknown child mode " .. tostring(mode))
     process.exit(1)
 end
 
-local function oneLine(text: any): string
-    return (tostring(text):gsub("[\r\n\t]+", " "))
-end
-
 local function fail(message: string)
-    print("FAIL\t" .. oneLine(message))
+    print("FAIL\t" .. protocol.oneLine(message))
 end
 
 local function levelName(level: number): string
@@ -38,14 +37,25 @@ for token in order:gmatch("[^,]+") do
     table.insert(levels, level)
 end
 
+local COMPILE_SAMPLES = 5
 local compiled = {}
 for _, level in ipairs(levels) do
-    if compiled[level] == nil then
+    local blob, message = nil, nil
+    local samples = {}
+    for _ = 1, COMPILE_SAMPLES do
         local started = os.clock()
-        local blob, message = Luae.compile(source, { optimizationLevel = level, debugLevel = 1 })
-        local elapsed = os.clock() - started
-        compiled[level] = { blob = blob, message = message, compile = elapsed }
+        blob, message = Luae.compile(source, { optimizationLevel = level, debugLevel = 1 })
+        samples[#samples + 1] = os.clock() - started
+        if blob == nil then
+            break
+        end
     end
+    table.sort(samples)
+    compiled[level] = {
+        blob = blob,
+        message = message,
+        compile = if blob ~= nil then samples[math.ceil(#samples / 2)] else 0,
+    }
 end
 
 fs.writeDir("bench/results/tmp")
@@ -57,11 +67,15 @@ for _, level in ipairs(levels) do
     else
         local blobPath = string.format("bench/results/tmp/%s.%s.luac", caseName, name)
         fs.writeFile(blobPath, entry.blob)
-        local ok, result = pcall(process.exec, "lune", { "run", "bench/level.luau", blobPath, caseName })
-        if not ok then
-            fail(name .. "\tspawn: " .. oneLine(result))
+        -- The level child must die before the case child's own timeout kills us and leaves it running.
+        local levelTimeout = math.max(1, caseTimeout - 5)
+        local result = benchProcess.spawn("lune", { "run", "bench/level.luau", blobPath, caseName }, levelTimeout)
+        if result.startError ~= nil then
+            fail(name .. "\tspawn: " .. protocol.oneLine(result.startError))
+        elseif result.timedOut then
+            fail(name .. "\ttimed out")
         elseif not result.ok then
-            fail(name .. "\tlevel: " .. oneLine(result.stderr))
+            fail(name .. "\tlevel: " .. protocol.oneLine(result.stderr))
         else
             local median, min, max, checksum, heap = result.stdout:match("RESULT\t(%S+)\t(%S+)\t(%S+)\t(%S+)\t(%S+)")
             if median == nil then

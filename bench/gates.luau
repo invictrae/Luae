@@ -11,6 +11,9 @@ gates.thresholds = {
     compileO2Worst = 4.0,
     chunkO1Geomean = 1.05,
     chunkO2Case = 2.0,
+    confirmMargin = 0.05,
+    spreadTolerance = 0.15,
+    quickWarn = 0.05,
 }
 
 local EPSILON = 1e-9
@@ -35,15 +38,15 @@ end
 
 function gates.unstable(runs: any): boolean
     for _, record in runs do
-        if gates.spread(record) > 0.15 then
+        if gates.spread(record) > gates.thresholds.spreadTolerance then
             return true
         end
     end
     return false
 end
 
-function gates.near(value: number, threshold: number, margin: number?): boolean
-    return math.abs(value - threshold) <= threshold * (margin or 0.05)
+function gates.near(value: number, threshold: number): boolean
+    return math.abs(value - threshold) <= threshold * gates.thresholds.confirmMargin
 end
 
 local function speedRatio(runs: any): number
@@ -58,6 +61,32 @@ local function chunkRatio(runs: any, level: string): number
     return runs[level].chunk_bytes / math.max(runs.O0.chunk_bytes, EPSILON)
 end
 
+local function collectMetrics(runs: any, order: { string }): any
+    local metrics = {
+        speed = {},
+        compileO1 = {},
+        compileO2 = {},
+        chunkO1 = {},
+        o2Speed = {},
+    }
+    for _, name in ipairs(order) do
+        local caseRuns = runs[name]
+        if caseRuns ~= nil and caseRuns.O0 ~= nil and caseRuns.O1 ~= nil and caseRuns.O2 ~= nil then
+            table.insert(metrics.speed, speedRatio(caseRuns))
+            table.insert(metrics.compileO1, compileRatio(caseRuns, "O1"))
+            table.insert(metrics.compileO2, compileRatio(caseRuns, "O2"))
+            table.insert(metrics.chunkO1, chunkRatio(caseRuns, "O1"))
+            table.insert(metrics.o2Speed, caseRuns.O1.median_s / math.max(caseRuns.O2.median_s, EPSILON))
+        end
+    end
+    metrics.speedGeomean = gates.geomean(metrics.speed)
+    metrics.compileO1Geomean = gates.geomean(metrics.compileO1)
+    metrics.compileO2Geomean = gates.geomean(metrics.compileO2)
+    metrics.chunkO1Geomean = gates.geomean(metrics.chunkO1)
+    metrics.o2SpeedGeomean = gates.geomean(metrics.o2Speed)
+    return metrics
+end
+
 -- A gated ratio within 5% of its threshold gets a reversed-order confirmation run.
 function gates.needsConfirmation(runs: any): boolean
     if runs.O1 == nil or runs.O0 == nil or runs.O2 == nil then
@@ -66,6 +95,15 @@ function gates.needsConfirmation(runs: any): boolean
     return gates.near(speedRatio(runs), gates.thresholds.speedCase)
         or gates.near(compileRatio(runs, "O1"), gates.thresholds.compileO1Worst)
         or gates.near(compileRatio(runs, "O2"), gates.thresholds.compileO2Worst)
+        or gates.near(chunkRatio(runs, "O2"), gates.thresholds.chunkO2Case)
+end
+
+function gates.needsCorpusConfirmation(runs: any, order: { string }): boolean
+    local metrics = collectMetrics(runs, order)
+    return gates.near(metrics.speedGeomean, gates.thresholds.speedGeomean)
+        or gates.near(metrics.compileO1Geomean, gates.thresholds.compileO1Geomean)
+        or gates.near(metrics.compileO2Geomean, gates.thresholds.compileO2Geomean)
+        or gates.near(metrics.chunkO1Geomean, gates.thresholds.chunkO1Geomean)
 end
 
 function gates.baselineRegression(runs: any, baseline: any): boolean
@@ -78,11 +116,7 @@ end
 function gates.evaluate(runs: any, order: { string }, baseline: any?): any
     local failures = {}
     local warnings = {}
-    local speed = {}
-    local compileO1 = {}
-    local compileO2 = {}
-    local chunkO1 = {}
-    local o2Speed = {}
+    local metrics = collectMetrics(runs, order)
     local worstCompileO1 = 0
     local worstCompileO2 = 0
     local worstChunkO2 = 0
@@ -93,7 +127,6 @@ function gates.evaluate(runs: any, order: { string }, baseline: any?): any
             table.insert(failures, name .. ": missing level record")
         else
             local ratio = speedRatio(caseRuns)
-            table.insert(speed, ratio)
             if ratio < gates.thresholds.speedCase then
                 table.insert(
                     failures,
@@ -103,8 +136,6 @@ function gates.evaluate(runs: any, order: { string }, baseline: any?): any
 
             local o1Compile = compileRatio(caseRuns, "O1")
             local o2Compile = compileRatio(caseRuns, "O2")
-            table.insert(compileO1, o1Compile)
-            table.insert(compileO2, o2Compile)
             worstCompileO1 = math.max(worstCompileO1, o1Compile)
             worstCompileO2 = math.max(worstCompileO2, o2Compile)
             if o1Compile > gates.thresholds.compileO1Worst then
@@ -130,9 +161,7 @@ function gates.evaluate(runs: any, order: { string }, baseline: any?): any
                 )
             end
 
-            local o1Chunk = chunkRatio(caseRuns, "O1")
             local o2Chunk = chunkRatio(caseRuns, "O2")
-            table.insert(chunkO1, o1Chunk)
             worstChunkO2 = math.max(worstChunkO2, o2Chunk)
             if o2Chunk > gates.thresholds.chunkO2Case then
                 table.insert(
@@ -141,9 +170,7 @@ function gates.evaluate(runs: any, order: { string }, baseline: any?): any
                 )
             end
 
-            table.insert(o2Speed, caseRuns.O1.median_s / math.max(caseRuns.O2.median_s, EPSILON))
-
-            if gates.spread(caseRuns.O1) > 0.15 then
+            if gates.spread(caseRuns.O1) > gates.thresholds.spreadTolerance then
                 table.insert(
                     warnings,
                     string.format("%s: O1 spread %.0f%% is unstable", name, gates.spread(caseRuns.O1) * 100)
@@ -151,7 +178,7 @@ function gates.evaluate(runs: any, order: { string }, baseline: any?): any
             end
             local caseBaseline = if baseline ~= nil then baseline[name] else nil
             if caseBaseline ~= nil and caseBaseline.O1 ~= nil then
-                if gates.spread(caseRuns.O1) > 0.15 then
+                if gates.spread(caseRuns.O1) > gates.thresholds.spreadTolerance then
                     table.insert(warnings, name .. ": baseline gate skipped while O1 is unstable")
                 elseif gates.baselineRegression(caseRuns, caseBaseline) then
                     table.insert(
@@ -167,49 +194,42 @@ function gates.evaluate(runs: any, order: { string }, baseline: any?): any
         end
     end
 
-    local speedGeomean = gates.geomean(speed)
-    if speedGeomean < gates.thresholds.speedGeomean then
+    if metrics.speedGeomean < gates.thresholds.speedGeomean then
         table.insert(
             failures,
             string.format(
                 "corpus: O1/O0 speed geomean %.3fx is below %.2fx",
-                speedGeomean,
+                metrics.speedGeomean,
                 gates.thresholds.speedGeomean
             )
         )
     end
-
-    local compileO1Geomean = gates.geomean(compileO1)
-    if compileO1Geomean > gates.thresholds.compileO1Geomean then
+    if metrics.compileO1Geomean > gates.thresholds.compileO1Geomean then
         table.insert(
             failures,
             string.format(
                 "corpus: O1 compile geomean %.2fx exceeds %.2fx",
-                compileO1Geomean,
+                metrics.compileO1Geomean,
                 gates.thresholds.compileO1Geomean
             )
         )
     end
-
-    local compileO2Geomean = gates.geomean(compileO2)
-    if compileO2Geomean > gates.thresholds.compileO2Geomean then
+    if metrics.compileO2Geomean > gates.thresholds.compileO2Geomean then
         table.insert(
             failures,
             string.format(
                 "corpus: O2 compile geomean %.2fx exceeds %.2fx",
-                compileO2Geomean,
+                metrics.compileO2Geomean,
                 gates.thresholds.compileO2Geomean
             )
         )
     end
-
-    local chunkO1Geomean = gates.geomean(chunkO1)
-    if chunkO1Geomean > gates.thresholds.chunkO1Geomean then
+    if metrics.chunkO1Geomean > gates.thresholds.chunkO1Geomean then
         table.insert(
             failures,
             string.format(
                 "corpus: O1 chunk geomean %.2fx exceeds %.2fx",
-                chunkO1Geomean,
+                metrics.chunkO1Geomean,
                 gates.thresholds.chunkO1Geomean
             )
         )
@@ -218,14 +238,14 @@ function gates.evaluate(runs: any, order: { string }, baseline: any?): any
     return {
         failures = failures,
         warnings = warnings,
-        speedGeomean = speedGeomean,
-        compileO1Geomean = compileO1Geomean,
-        compileO2Geomean = compileO2Geomean,
+        speedGeomean = metrics.speedGeomean,
+        compileO1Geomean = metrics.compileO1Geomean,
+        compileO2Geomean = metrics.compileO2Geomean,
         worstCompileO1 = worstCompileO1,
         worstCompileO2 = worstCompileO2,
-        chunkO1Geomean = chunkO1Geomean,
+        chunkO1Geomean = metrics.chunkO1Geomean,
         worstChunkO2 = worstChunkO2,
-        o2SpeedGeomean = gates.geomean(o2Speed),
+        o2SpeedGeomean = metrics.o2SpeedGeomean,
     }
 end
 
@@ -238,14 +258,14 @@ function gates.quick(runs: any, order: { string }, baseline: any?): any
             local caseBaseline = if baseline ~= nil then baseline[name] else nil
             if caseBaseline ~= nil and caseBaseline.O1 ~= nil then
                 local delta = caseRuns.O1.median_s / caseBaseline.O1.median_s - 1
-                if delta > 0.05 then
+                if delta > gates.thresholds.quickWarn then
                     table.insert(
                         warnings,
                         string.format("%s: O1 median is %.1f%% above the baseline", name, delta * 100)
                     )
                 end
             end
-            if gates.spread(caseRuns.O1) > 0.15 then
+            if gates.spread(caseRuns.O1) > gates.thresholds.spreadTolerance then
                 table.insert(
                     warnings,
                     string.format("%s: O1 spread %.0f%% is unstable", name, gates.spread(caseRuns.O1) * 100)

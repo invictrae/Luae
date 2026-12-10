@@ -2,10 +2,11 @@
 local fs = require("@lune/fs")
 local process = require("@lune/process")
 local serde = require("@lune/serde")
-local task = require("@lune/task")
 
+local benchProcess = require("./process")
 local gates = require("./gates")
 local manifest = require("./manifest")
+local protocol = require("./protocol")
 
 local RESULTS = "bench/results"
 local BASELINES = "bench/baselines"
@@ -48,10 +49,6 @@ local function fail(message: string): never
     process.exit(1)
 end
 
-local function oneLine(text: any): string
-    return (tostring(text):gsub("[\r\n\t]+", " "))
-end
-
 local function firstLine(text: string): string?
     for line in text:gmatch("[^\r\n]+") do
         if line:match("%S") ~= nil then
@@ -65,54 +62,8 @@ local function join(order: { string }, separator: string): string
     return table.concat(order, separator)
 end
 
-local function spawn(program: string, params: { string }, timeout: number): any
-    local ok, child = pcall(process.create, program, params)
-    if not ok then
-        return { startError = tostring(child) }
-    end
-    local stdout, stderr = "", ""
-    local pending = 2
-    task.spawn(function()
-        local read, text = pcall(function()
-            return child.stdout:readToEnd()
-        end)
-        if read then
-            stdout = text
-        end
-        pending -= 1
-    end)
-    task.spawn(function()
-        local read, text = pcall(function()
-            return child.stderr:readToEnd()
-        end)
-        if read then
-            stderr = text
-        end
-        pending -= 1
-    end)
-    local timedOut = false
-    local timer = task.delay(timeout, function()
-        timedOut = true
-        pcall(function()
-            child:kill()
-        end)
-    end)
-    local status = child:status()
-    pcall(task.cancel, timer)
-    while pending > 0 do
-        task.wait()
-    end
-    return {
-        code = status.code,
-        ok = status.ok,
-        stdout = stdout,
-        stderr = stderr,
-        timedOut = timedOut,
-    }
-end
-
 local function luneVersion(): string
-    local result = spawn("lune", { "--version" }, 30)
+    local result = benchProcess.spawn("lune", { "--version" }, 30)
     local text = if result.startError ~= nil then "" else result.stdout .. result.stderr
     local version = text:match("(%d+%.%d+%.%d+)")
     if version == nil then
@@ -135,7 +86,7 @@ end
 local function emptyRecord(case: any, engine: string, level: string, input: string, status: string): any
     return {
         case = case.case,
-        tier = case.tier,
+        area = case.area,
         engine = engine,
         level = level,
         input = input,
@@ -153,7 +104,7 @@ end
 local function recordFromBench(case: any, engine: string, level: string, input: string, fields: any): any
     local record = {
         case = case.case,
-        tier = case.tier,
+        area = case.area,
         engine = engine,
         level = level,
         input = input,
@@ -172,18 +123,12 @@ local function recordFromBench(case: any, engine: string, level: string, input: 
     return record
 end
 
-local function parseBenchLine(text: string): any?
-    for line in text:gmatch("[^\r\n]+") do
-        local median, min, max, checksum = line:match("^BENCH%s+(%S+)%s+(%S+)%s+(%S+)%s+(%S+)$")
-        if median ~= nil then
-            return { median = median, min = min, max = max, checksum = checksum }
-        end
-    end
-    return nil
-end
-
 local function runOurs(case: any, order: { string }): ({ [string]: any }, { string })
-    local result = spawn("lune", { "run", CHILD, "ours", casePath(case), join(order, ",") }, timeoutFor(case))
+    local result = benchProcess.spawn(
+        "lune",
+        { "run", CHILD, "ours", casePath(case), join(order, ","), tostring(timeoutFor(case)) },
+        timeoutFor(case)
+    )
     local records = {}
     local errors = {}
     if result.startError ~= nil then
@@ -211,7 +156,7 @@ local function runOurs(case: any, order: { string }): ({ [string]: any }, { stri
         else
             local reason = line:match("^FAIL\t(.*)$")
             if reason ~= nil then
-                table.insert(reasons, oneLine(reason))
+                table.insert(reasons, protocol.oneLine(reason))
             end
         end
     end
@@ -234,22 +179,10 @@ local function runOurs(case: any, order: { string }): ({ [string]: any }, { stri
     return records, errors
 end
 
-local function unstable(records: { [string]: any }): boolean
-    for _, record in pairs(records) do
-        if record.status ~= "ok" then
-            return false
-        end
-        if (record.max_s - record.min_s) / math.max(record.median_s, 1e-9) > 0.15 then
-            return true
-        end
-    end
-    return false
-end
-
 local function collectOurs(case: any, order: { string }): ({ [string]: any }, { string })
     local records, errors = runOurs(case, order)
     for _ = 1, 3 do
-        if not unstable(records) then
+        if not gates.unstable(records) then
             break
         end
         records, errors = runOurs(case, order)
@@ -298,7 +231,8 @@ local function hostLabel(): string
         return process.env.LUAE_BENCH_HOST
     end
     local machine = process.env.COMPUTERNAME or process.env.HOSTNAME or "local"
-    return string.format("%s-%s-%s", process.os, process.arch, machine)
+    local digest = serde.hash("sha256", machine):sub(1, 8)
+    return string.format("%s-%s-%s", process.os, process.arch, digest)
 end
 
 local function baselinePath(): string
@@ -324,7 +258,7 @@ local function loadBaseline(): (any?, string?)
 end
 
 local function gitCommit(): string
-    local result = spawn("git", { "rev-parse", "--short", "HEAD" }, 30)
+    local result = benchProcess.spawn("git", { "rev-parse", "--short", "HEAD" }, 30)
     if result.startError ~= nil or not result.ok then
         return "unknown"
     end
@@ -368,25 +302,28 @@ local function benchFull()
         end
     end
 
+    local order = {}
+    for _, case in ipairs(cases) do
+        table.insert(order, case.case)
+    end
+
     local baseline, baselineNote = loadBaseline()
     if baseline == nil and baselineNote ~= nil then
         print("bench: " .. baselineNote .. "; baseline gate skipped")
     end
 
+    local corpusConfirm = gates.needsCorpusConfirmation(runs, order)
+    if corpusConfirm then
+        print("bench: a corpus ratio is near its threshold; confirming every case in reversed level order")
+    end
     local confirm = {}
     for _, case in ipairs(cases) do
         local caseRuns = runs[case.case]
-        if
-            not unstable(caseRuns)
-            and (
-                gates.needsConfirmation(caseRuns)
-                or (
-                    baseline ~= nil
-                    and baseline.cases[case.case] ~= nil
-                    and gates.baselineRegression(caseRuns, baseline.cases[case.case])
-                )
-            )
-        then
+        local baselineCase = if baseline ~= nil and baseline.cases ~= nil then baseline.cases[case.case] else nil
+        local needs = corpusConfirm
+            or gates.needsConfirmation(caseRuns)
+            or (baselineCase ~= nil and gates.baselineRegression(caseRuns, baselineCase))
+        if needs and (corpusConfirm or not gates.unstable(caseRuns)) then
             table.insert(confirm, case)
         end
     end
@@ -405,11 +342,6 @@ local function benchFull()
         for _, message in ipairs(caseErrors) do
             table.insert(errors, case.case .. ": " .. message)
         end
-    end
-
-    local order = {}
-    for _, case in ipairs(cases) do
-        table.insert(order, case.case)
     end
 
     for name, caseRuns in pairs(runs) do
@@ -494,7 +426,7 @@ end
 local function resolveCLI(): (string, string)
     local luau = options.luau or process.env.LUAE_LUAU
     if luau == nil or luau == "" then
-        local result = spawn(process.os == "windows" and "where" or "which", { "luau" }, 30)
+        local result = benchProcess.spawn(process.os == "windows" and "where" or "which", { "luau" }, 30)
         luau = firstLine(result.stdout)
         if luau == nil then
             fail("luau is not on PATH; pass --luau <path> or set LUAE_LUAU")
@@ -510,7 +442,7 @@ local function resolveCLI(): (string, string)
         end
     end
     if compiler == nil then
-        local result = spawn(process.os == "windows" and "where" or "which", { "luau-compile" }, 30)
+        local result = benchProcess.spawn(process.os == "windows" and "where" or "which", { "luau-compile" }, 30)
         compiler = firstLine(result.stdout)
     end
     if compiler == nil then
@@ -524,11 +456,11 @@ local function probeCLI(luau: string, compiler: string)
     local source = "build/bench/probe.luau"
     local blob = "build/bench/probe.luac"
     fs.writeFile(source, "print(coroutine.finally ~= nil)\n")
-    local run = spawn(luau, { source }, 60)
+    local run = benchProcess.spawn(luau, { source }, 60)
     if run.startError ~= nil or not run.ok or (firstLine(run.stdout) or "") ~= "true" then
         fail(luau .. " failed the 0.749 startup probe")
     end
-    local compiled = spawn(compiler, { "--binary", source }, 60)
+    local compiled = benchProcess.spawn(compiler, { "--binary", source }, 60)
     if
         compiled.startError ~= nil
         or not compiled.ok
@@ -540,7 +472,7 @@ local function probeCLI(luau: string, compiler: string)
         fail(compiler .. " did not produce a v14 module chunk")
     end
     fs.writeFile(blob, compiled.stdout)
-    local loaded = spawn("lune", { "run", "bench/host.luau", blob }, 60)
+    local loaded = benchProcess.spawn("lune", { "run", "bench/host.luau", blob }, 60)
     if loaded.startError ~= nil or not loaded.ok or loaded.stdout:find("PASS", 1, true) == nil then
         fail("Lune did not run the " .. compiler .. " probe module chunk")
     end
@@ -556,7 +488,7 @@ local function runNative(case: any, level: string, input: string, luau: string, 
         fs.writeDir(RESULTS .. "/blobs")
         binaryPath = string.format("%s/blobs/%s.%s.luac", RESULTS, case.case, level)
         local started = os.clock()
-        local compiled = spawn(compiler, { "--binary", "-O" .. level:sub(2), path }, timeout)
+        local compiled = benchProcess.spawn(compiler, { "--binary", "-O" .. level:sub(2), path }, timeout)
         compileSeconds = os.clock() - started
         if compiled.startError ~= nil then
             return emptyRecord(case, "luau", level, input, "crash")
@@ -572,9 +504,9 @@ local function runNative(case: any, level: string, input: string, luau: string, 
     end
     local result
     if input == "blob" then
-        result = spawn("lune", { "run", "bench/host.luau", binaryPath :: string }, timeout)
+        result = benchProcess.spawn("lune", { "run", "bench/host.luau", binaryPath :: string }, timeout)
     else
-        result = spawn(luau, { "-O" .. level:sub(2), path }, timeout)
+        result = benchProcess.spawn(luau, { "-O" .. level:sub(2), path }, timeout)
     end
     local engine = if input == "blob" then "lune" else "luau"
     if result.startError ~= nil then
@@ -586,7 +518,7 @@ local function runNative(case: any, level: string, input: string, luau: string, 
     if not result.ok then
         return emptyRecord(case, engine, level, input, "fail")
     end
-    local bench = parseBenchLine(result.stdout)
+    local bench = protocol.parseBench(result.stdout)
     if bench == nil then
         return emptyRecord(case, engine, level, input, "fail")
     end

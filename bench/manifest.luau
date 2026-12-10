@@ -10,19 +10,19 @@ local manifest = {
         "mixed-conformance",
     },
     cases = {
-        { case = "arith", tier = "dispatch", checksum = 294178 },
-        { case = "calls", tier = "calls", checksum = 64088990 },
-        { case = "tables-array", tier = "tables", checksum = 315750 },
-        { case = "tables-hash", tier = "tables", checksum = 136697 },
-        { case = "strings-patterns", tier = "strings", checksum = 460683 },
-        { case = "sort", tier = "stdlib", checksum = 804252 },
-        { case = "pack-buffer", tier = "stdlib", checksum = 720322 },
-        { case = "closures", tier = "upvalues", checksum = 79668 },
-        { case = "coroutines", tier = "coroutines", checksum = 547389 },
-        { case = "metatables", tier = "object model", checksum = 124775 },
-        { case = "globals-builtins", tier = "compiler O1", checksum = 76922 },
-        { case = "inlining-unrolling", tier = "compiler O2", checksum = 777877 },
-        { case = "mixed-conformance", tier = "end-to-end", checksum = 24780 },
+        { case = "arith", area = "dispatch", checksum = 294178 },
+        { case = "calls", area = "calls", checksum = 64088990 },
+        { case = "tables-array", area = "tables", checksum = 315750 },
+        { case = "tables-hash", area = "tables", checksum = 136697 },
+        { case = "strings-patterns", area = "strings", checksum = 460683 },
+        { case = "sort", area = "stdlib", checksum = 804252 },
+        { case = "pack-buffer", area = "stdlib", checksum = 720322 },
+        { case = "closures", area = "upvalues", checksum = 79668 },
+        { case = "coroutines", area = "coroutines", checksum = 547389 },
+        { case = "metatables", area = "object model", checksum = 124775 },
+        { case = "globals-builtins", area = "compiler O1", checksum = 76922 },
+        { case = "inlining-unrolling", area = "compiler O2", checksum = 777877 },
+        { case = "mixed-conformance", area = "end-to-end", checksum = 24780 },
     },
     timeouts = {},
 }
@@ -37,8 +37,8 @@ function manifest.validate(): ()
             error(case.case .. " appears twice in the bench manifest", 0)
         end
         seen[case.case] = true
-        if type(case.tier) ~= "string" or case.tier == "" then
-            error(case.case .. " has no tier", 0)
+        if type(case.area) ~= "string" or case.area == "" then
+            error(case.case .. " has no area", 0)
         end
         if type(case.checksum) ~= "number" then
             error(case.case .. " has no numeric checksum", 0)
