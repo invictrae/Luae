@@ -116,15 +116,16 @@ assert(counts[1] == 2, "blanking did not count both content lines")
 assert(lib.lineCount(blanked) == lib.lineCount(source), "blanking changed the line count")
 
 local xfail = manifest.xfails[1]
-local matched = lib.applyXfail(xfail, { status = "FAIL", line = "324", message = "assertion failed!" })
+local pinnedLine = tostring(xfail.line)
+local matched = lib.applyXfail(xfail, { status = "FAIL", line = pinnedLine, message = "assertion failed!" })
 assert(matched.status == "XFAIL", "a matching failure was not an XFAIL")
 assert(matched.message == "assertion failed! (capability table-layout)", "the XFAIL lost its capability")
 
 for _, mismatch in
     {
-        { status = "FAIL", line = "323", message = "assertion failed!" },
-        { status = "FAIL", line = "324", message = "other" },
-        { status = "LOADFAIL", line = "324", message = "assertion failed!" },
+        { status = "FAIL", line = tostring(xfail.line - 1), message = "assertion failed!" },
+        { status = "FAIL", line = pinnedLine, message = "other" },
+        { status = "LOADFAIL", line = pinnedLine, message = "assertion failed!" },
         { status = "PASS", line = "-", message = "-" },
     }
 do

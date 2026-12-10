@@ -173,11 +173,11 @@ function lib.validate(manifest: any)
     local pinnedXfail = manifest.xfails[1]
     if
         pinnedXfail.file ~= "basic.luau"
-        or pinnedXfail.line ~= 324
+        or pinnedXfail.line ~= 309
         or pinnedXfail.message ~= "assertion failed!"
         or pinnedXfail.capability ~= "table-layout"
     then
-        lib.fail("the single XFAIL must pin basic.luau:324 assertion failed! to table-layout")
+        lib.fail("the single XFAIL must pin basic.luau:309 assertion failed! to table-layout")
     end
     for _, problem in lib.hostBlobProblems(manifest) do
         lib.fail(problem)

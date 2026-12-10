@@ -122,7 +122,8 @@ return {
         {
             file = "basic.luau",
             levels = { "O0", "O1", "O2" },
-            line = 324,
+            -- The assert spans 309 to 324; the pinned driver reports the statement's first line.
+            line = 309,
             message = "assertion failed!",
             capability = "table-layout",
         },
