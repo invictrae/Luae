@@ -10,7 +10,7 @@ fmt-check:
     stylua --check .
 
 lint:
-    selene src tests
+    selene src tests bench
 
 portability:
     lune run tests/checks/portability.luau
@@ -47,6 +47,18 @@ conformance-case file *args:
 
 conformance-o2 *args:
     lune run tests/conformance/main.luau o2 {{args}}
+
+bench:
+    lune run bench/runner.luau
+
+bench-quick:
+    lune run bench/runner.luau --quick
+
+bench-upstream:
+    lune run bench/runner.luau --upstream
+
+bench-bless *args:
+    lune run bench/runner.luau --bless {{args}}
 
 test: check unit conformance
 
