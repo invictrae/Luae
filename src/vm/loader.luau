@@ -155,6 +155,15 @@ local function validateCode(
                 end
             end
             pc += 1
+        elseif op == OP.DUPTABLE then
+            local d = bytecode.decodeD(word)
+            if d < 0 or d >= sizeK then
+                invalid("constant index out of range")
+            end
+            local kind = constantKinds[d + 1]
+            if kind ~= TAG.TABLE and kind ~= TAG.TABLE_WITH_CONSTANTS then
+                invalid("DUPTABLE constant is not a table template")
+            end
         elseif op == OP.GETVARARGS then
             if not isVararg then
                 invalid("GETVARARGS in a non-vararg proto")
@@ -201,6 +210,25 @@ local function validateCode(
             end
             if code[pc + 1] >= maxStack then
                 invalid("register out of range")
+            end
+            local target = pc + 1 + bytecode.decodeD(word)
+            if target < 1 or target > sizeCode then
+                invalid("jump target out of range")
+            end
+            pc += 1
+        elseif op >= OP.JUMPXEQKNIL and op <= OP.JUMPXEQKS then
+            if pc == sizeCode then
+                invalid("missing " .. name .. " aux")
+            end
+            local index = code[pc + 1] % 16777216
+            if op == OP.JUMPXEQKN then
+                if index >= sizeK or constantKinds[index + 1] ~= TAG.NUMBER then
+                    invalid("JUMPXEQKN constant is not a number")
+                end
+            elseif op == OP.JUMPXEQKS then
+                if index >= sizeK or constantKinds[index + 1] ~= TAG.STRING then
+                    invalid("JUMPXEQKS constant is not a string")
+                end
             end
             local target = pc + 1 + bytecode.decodeD(word)
             if target < 1 or target > sizeCode then
@@ -476,6 +504,29 @@ local function parse(blob: string, root: any, environment: any): any
                 constants[constantIndex] = strings[id]
             elseif tag == TAG.IMPORT then
                 constants[constantIndex] = resolveImport(root, environment, constants, readU32("import id"))
+            elseif tag == TAG.TABLE or tag == TAG.TABLE_WITH_CONSTANTS then
+                local withConstants = tag == TAG.TABLE_WITH_CONSTANTS
+                local keyCount = readVarInt("table key count")
+                if keyCount > length then
+                    invalid("table key count out of range")
+                end
+                local template = {}
+                for _ = 1, keyCount do
+                    local keyId = readVarInt("table key")
+                    local key = constants[keyId + 1]
+                    if type(key) ~= "string" then
+                        invalid("table key is not a string constant")
+                    end
+                    -- A key without a filled-in value keeps upstream's 0.0 placeholder until the item loop assigns it.
+                    template[key] = 0
+                    if withConstants then
+                        local valueId = readI32("table value")
+                        if valueId >= 0 then
+                            template[key] = constants[valueId + 1]
+                        end
+                    end
+                end
+                constants[constantIndex] = template
             else
                 invalid(string.format("unsupported constant tag %d", tag))
             end
