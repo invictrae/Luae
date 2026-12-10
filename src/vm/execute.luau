@@ -964,6 +964,8 @@ function runFrames(context: any): any
             end
             registers[a] = context.adapter.raw.create(hint)
             nextPc = pc + 2
+        elseif op == OP.DUPTABLE then
+            registers[a] = context.adapter.raw.clone(constants[decodeD(word) + 1])
         elseif op == OP.SETLIST then
             local table_ = registers[a]
             local index = code[pc + 1]
@@ -1130,6 +1132,24 @@ function runFrames(context: any): any
                 result = not result
             end
             nextPc = result and (pc + 1 + decodeD(word)) or (pc + 2)
+        elseif op >= OP.JUMPXEQKNIL and op <= OP.JUMPXEQKS then
+            local aux = code[pc + 1]
+            local value = registers[a]
+            local matches
+            if op == OP.JUMPXEQKNIL then
+                matches = value == nil
+            elseif op == OP.JUMPXEQKB then
+                matches = type(value) == "boolean" and value == (aux % 2 == 1)
+            elseif op == OP.JUMPXEQKN then
+                -- Numbers compare by value, so NaN never matches and negative zero matches zero.
+                matches = type(value) == "number" and value == constants[aux % 16777216 + 1]
+            else
+                matches = type(value) == "string" and value == constants[aux % 16777216 + 1]
+            end
+            if aux >= 2147483648 then
+                matches = not matches
+            end
+            nextPc = matches and (pc + 1 + decodeD(word)) or (pc + 2)
         elseif op == OP.FORNPREP then
             if
                 type(registers[a]) ~= "number"
