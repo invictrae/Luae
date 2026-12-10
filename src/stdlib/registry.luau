@@ -100,8 +100,9 @@ local IDS = {
     unpack = 53,
 }
 
--- Signed and unsigned buffer writers share one id but not one library function, so the VM must not fast-path them.
+-- these ids either get shared across functions or read the enclosing varargs, so the VM falls back instead
 local NOT_FAST = {
+    [57] = true,
     [67] = true,
     [70] = true,
     [73] = true,
