@@ -978,6 +978,8 @@ function runFrames(context: any): any
             local child = proto.children[decodeD(word) + 1]
             local metadata = context.closures[frame.closure]
             local upvalues = table.create(child.nups)
+            -- The closure lands in its register before the captures run, so a self-recursive closure captures itself.
+            registers[a] = makeClosure(context, child, upvalues, frame.source, frameEnvironment(context, frame))
             local capturePc = pc + 1
             for index = 1, child.nups do
                 local capture = code[capturePc]
@@ -992,7 +994,6 @@ function runFrames(context: any): any
                 end
                 capturePc += 1
             end
-            registers[a] = makeClosure(context, child, upvalues, frame.source, frameEnvironment(context, frame))
             nextPc = capturePc
         elseif op == OP.DUPCLOSURE then
             local descriptor = constants[decodeD(word) + 1]
