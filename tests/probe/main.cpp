@@ -1,6 +1,9 @@
 #include "lua.h"
 #include "lualib.h"
+#include "Luau/BytecodeBuilder.h"
 #include "Luau/Compiler.h"
+
+#include <cstring>
 
 #include <cstdio>
 #include <cstdlib>
@@ -30,7 +33,7 @@ int main(int argc, char** argv)
 {
     if (argc < 2)
     {
-        fprintf(stderr, "usage: probe <file> [optimization level]\n");
+        fprintf(stderr, "usage: probe <file> [optimization level] [dump]\n");
         return 2;
     }
 
@@ -39,6 +42,18 @@ int main(int argc, char** argv)
     Luau::CompileOptions options;
     options.optimizationLevel = argc > 2 ? atoi(argv[2]) : 0;
     options.debugLevel = 1;
+
+    // The dump mode shows instructions and g2 locals so O1 codegen can be compared against the pinned compiler.
+    if (argc > 3 && strcmp(argv[3], "dump") == 0)
+    {
+        options.debugLevel = 2;
+        Luau::BytecodeBuilder bytecodeBuilder;
+        bytecodeBuilder.setDumpFlags(Luau::BytecodeBuilder::Dump_Code | Luau::BytecodeBuilder::Dump_Locals);
+        bytecodeBuilder.setDumpSource(source);
+        Luau::compileOrThrow(bytecodeBuilder, source, options);
+        printf("%s", bytecodeBuilder.dumpEverything().c_str());
+        return 0;
+    }
 
     std::string bytecode = Luau::compile(source, options);
 
