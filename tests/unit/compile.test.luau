@@ -132,6 +132,19 @@ assert(
     "functions, varargs and closures did not run under the host loader"
 )
 
+-- The pairs/ipairs fast prep forms load and run on the host's Luau VM too.
+local loops = assert(
+    Luae.compile(
+        "local t = { 10, 20, 30 }\n"
+            .. "local total = 0\n"
+            .. "for i, v in ipairs(t) do total += i + v end\n"
+            .. "for k, v in pairs(t) do total += 1 end\n"
+            .. "for k in pairs(t) do total += 1 end\n"
+            .. "print(total)"
+    )
+)
+assert(runModuleChunk(loops):gsub("%s+$", "") == "72", "the fast loop forms did not run under the host loader")
+
 local function builderRejects(action: () -> ())
     local ok, message = pcall(action)
     assert(not ok, "the builder accepted an out-of-range emission")
