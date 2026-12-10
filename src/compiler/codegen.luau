@@ -742,17 +742,66 @@ function Codegen:literalConstant(expr: any): number?
     return nil
 end
 
+local BIT32_EXTRACTK = 59
+
+local function truncate(value: number): number
+    return if value >= 0 then math.floor(value) else math.ceil(value)
+end
+
+local function literalNumber(expr: any): number?
+    if expr.kind == "Number" then
+        return expr.value
+    end
+    return nil
+end
+
+local function skipArgument(fast: any, index: number): boolean
+    if fast == nil then
+        return false
+    end
+    if fast.mode == "2K" then
+        return index == 2
+    end
+    if fast.mode == "extractk" then
+        return index == 2 or index == 3
+    end
+    return false
+end
+
 -- Upstream uses the generic mode when no specialized mode fits, including zero and many arguments.
-function Codegen:planFastcall(node: any): any?
+function Codegen:planFastcall(node: any, count: number, multret: boolean): any?
     local id = self:builtinId(node.callee)
-    if id == nil or id == registry.fastcallId(nil, "select") then
+    if id == nil then
         return nil
     end
-    local count = #node.args
-    local last = node.args[count]
+    local argumentCount = #node.args
+    if id == registry.fastcallId(nil, "select") then
+        if argumentCount == 2 and node.args[2].kind == "Vararg" and not multret and count == 1 then
+            return { id = id, mode = "select" }
+        end
+        return nil
+    end
+    if id == registry.fastcallId("bit32", "extract") and argumentCount == 3 then
+        local field = literalNumber(node.args[2])
+        local width = literalNumber(node.args[3])
+        if field ~= nil and width ~= nil then
+            local fieldIndex = truncate(field)
+            local widthIndex = truncate(width)
+            if fieldIndex >= 0 and widthIndex > 0 and fieldIndex + widthIndex <= 32 then
+                return {
+                    id = BIT32_EXTRACTK,
+                    mode = "extractk",
+                    constant = self.builder:addConstantNumber(fieldIndex + (widthIndex - 1) * 32),
+                    field = self.builder:addConstantNumber(node.args[2].value),
+                    width = self.builder:addConstantNumber(node.args[3].value),
+                }
+            end
+        end
+    end
+    local last = node.args[argumentCount]
     local simple = last == nil or (last.kind ~= "Call" and last.kind ~= "Vararg")
     local maximum = 2
-    if count == 3 then
+    if argumentCount == 3 then
         for _, argument in ipairs(node.args) do
             if argument.kind == "Local" and self.variables[argument.localVar] ~= nil then
                 maximum = 3
@@ -760,14 +809,14 @@ function Codegen:planFastcall(node: any): any?
             end
         end
     end
-    if count >= 1 and count <= maximum and simple then
-        if count == 2 then
+    if argumentCount >= 1 and argumentCount <= maximum and simple then
+        if argumentCount == 2 then
             local constant = self:literalConstant(node.args[2])
             if constant ~= nil then
                 return { id = id, mode = "2K", constant = constant }
             end
         end
-        return { id = id, mode = count }
+        return { id = id, mode = argumentCount }
     end
     return { id = id, mode = "generic" }
 end
@@ -791,12 +840,12 @@ function Codegen:emitFastcall(fast: any, direct: { number }, argBase: number)
     local function slot(index: number): number
         return direct[index] or argBase + index - 1
     end
-    if fast.mode == 1 then
+    if fast.mode == 1 or fast.mode == "select" then
         builder:emitABC(OP.FASTCALL1, fast.id, slot(1), 0)
     elseif fast.mode == 2 then
         builder:emitABC(OP.FASTCALL2, fast.id, slot(1), 0)
         builder:emitAux(slot(2))
-    elseif fast.mode == "2K" then
+    elseif fast.mode == "2K" or fast.mode == "extractk" then
         builder:emitABC(OP.FASTCALL2K, fast.id, slot(1), 0)
         builder:emitAux(fast.constant)
     elseif fast.mode == 3 then
@@ -814,7 +863,7 @@ function Codegen:compileCall(node: any, target: number, count: number, multret: 
     local methodCall = node.selfCall == true
     local fast = nil
     if not methodCall then
-        fast = self:planFastcall(node) or self:planFastPcall(node)
+        fast = self:planFastcall(node, count, multret) or self:planFastPcall(node)
     end
     local args = 1 + #node.args + (if methodCall then 1 else 0)
     local total = math.max(args, count)
@@ -844,7 +893,7 @@ function Codegen:compileCall(node: any, target: number, count: number, multret: 
     local direct = {}
     if fast ~= nil and fast.mode ~= "generic" and fast.mode ~= "pcall" then
         for index, argument in ipairs(node.args) do
-            if not (fast.mode == "2K" and index == 2) and argument.kind == "Local" then
+            if not skipArgument(fast, index) and argument.kind == "Local" then
                 local reg = self.variables[argument.localVar]
                 if reg ~= nil then
                     direct[index] = reg
@@ -856,7 +905,7 @@ function Codegen:compileCall(node: any, target: number, count: number, multret: 
     local multCall = false
     for index, argument in ipairs(node.args) do
         local slot = argBase + index - 1
-        if direct[index] == nil then
+        if direct[index] == nil and not skipArgument(fast, index) then
             if index == #node.args then
                 if self.regTop <= slot then
                     self.regTop = slot + 1
@@ -884,6 +933,9 @@ function Codegen:compileCall(node: any, target: number, count: number, multret: 
         self:emitFastcall(fast, direct, argBase)
         if fast.mode == "2K" then
             self.builder:emitAD(OP.LOADK, argBase + 1, fast.constant)
+        elseif fast.mode == "extractk" then
+            self.builder:emitAD(OP.LOADK, argBase + 1, fast.field)
+            self.builder:emitAD(OP.LOADK, argBase + 2, fast.width)
         end
         for index in ipairs(node.args) do
             local reg = direct[index]

@@ -158,6 +158,15 @@ assert(
     findOp("local t = { pcall = print }\nreturn t.pcall(1)", "FASTPCALL") == nil,
     "a member named pcall used FASTPCALL"
 )
+do
+    local instruction =
+        findOp("local function f(...)\nlocal n = select('#', ...)\nreturn n\nend\nreturn f(1, 2)", "FASTCALL1")
+    assert(instruction ~= nil and instruction.a == 57, "select vararg did not use FASTCALL1")
+end
+do
+    local instruction = findOp("return bit32.extract(7, 1, 2)", "FASTCALL2K")
+    assert(instruction ~= nil and instruction.a == 59, "bit32.extract did not use the EXTRACTK form")
+end
 
 -- Compiling the same source twice at O1 is byte-identical.
 local twiceSource = [[
@@ -175,6 +184,14 @@ local m = math
 local boom = { pcall(error, "boom") }
 local bad = { pcall(function() return m.abs({}) end) }
 local t = { pcall = m.abs }
+local function count(...)
+    local n = select("#", ...)
+    return n
+end
+local function pick(...)
+    local first = select(2, ...)
+    return first
+end
 local values = {
     m.abs(-1),
     m.max(1, 2),
@@ -184,6 +201,9 @@ local values = {
     bit32.band(7, 3),
     select("#", 1, 2),
     t.pcall(-1),
+    count(1, 2, 3),
+    pick(1, 2, 3),
+    bit32.extract(7, 1, 2),
     tostring(boom[1]),
     tostring(boom[2]),
     tostring(bad[1]),
