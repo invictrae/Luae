@@ -948,6 +948,154 @@ function Codegen:isDefaultGlobal(expr: any, name: string): boolean
     return owner == nil and method == name
 end
 
+local function unwrapGroup(expression: any): any
+    while expression.kind == "Group" do
+        expression = expression.expr
+    end
+    return expression
+end
+
+function Codegen:isBuiltinCall(node: any): boolean
+    return node.kind == "Call" and not node.selfCall and self:builtinId(node.callee) ~= nil
+end
+
+function Codegen:isRegCaptured(reg: number): boolean
+    for _, record in ipairs(self.localStack) do
+        if record.allocated and record.reg == reg then
+            if record.captured or record.localVariable.captured then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+function Codegen:isExprMultRet(node: any): boolean
+    if node.kind ~= "Call" then
+        return node.kind == "Vararg"
+    end
+    if self.constants[node] ~= nil then
+        return false
+    end
+    local func = self:resolveFunctionExpr(node.callee)
+    local info = if func ~= nil then self.functionInfo[func] else nil
+    if info ~= nil and info.returnsOne then
+        return false
+    end
+    return true
+end
+
+function Codegen:analyzeReturns(func: any): any
+    local result = { returnsOne = true, returnKind = "None", returnLocal = nil }
+    local function visitStatements(statements: { any })
+        for _, statement in ipairs(statements) do
+            local kind = statement.kind
+            if kind == "Return" then
+                local values = statement.values or {}
+                if #values == 1 and not self:isExprMultRet(values[1]) then
+                    local value = unwrapGroup(values[1])
+                    if value.kind == "Local" then
+                        local localVariable = value.localVar
+                        local returnKind = if localVariable.functionDepth ~= func.functionDepth
+                            then "Expression"
+                            else "Local"
+                        local returnLocal = localVariable
+                        if returnKind == "Local" then
+                            for _, parameter in ipairs(func.params) do
+                                if parameter == localVariable then
+                                    returnKind = "Parameter"
+                                    break
+                                end
+                            end
+                        else
+                            returnLocal = nil
+                        end
+                        if result.returnKind == "None" then
+                            result.returnKind = returnKind
+                            result.returnLocal = returnLocal
+                        elseif result.returnKind ~= returnKind or result.returnLocal ~= returnLocal then
+                            result.returnKind = "Unknown"
+                            result.returnLocal = nil
+                        end
+                    else
+                        if result.returnKind == "None" then
+                            result.returnKind = "Expression"
+                        elseif result.returnKind ~= "Expression" then
+                            result.returnKind = "Unknown"
+                            result.returnLocal = nil
+                        end
+                    end
+                else
+                    result.returnsOne = false
+                    result.returnKind = "Unknown"
+                    result.returnLocal = nil
+                end
+            elseif kind == "Do" or kind == "While" or kind == "Repeat" or kind == "For" or kind == "ForIn" then
+                visitStatements(statement.body)
+            elseif kind == "If" then
+                visitStatements(statement.thenBody)
+                if statement.elseBody ~= nil then
+                    visitStatements({ statement.elseBody })
+                end
+            end
+        end
+    end
+    visitStatements(func.body)
+    result.returnLocalCaptured = result.returnLocal ~= nil and result.returnLocal.captured == true
+    return result
+end
+
+function Codegen:resolveFunctionExpr(expression: any): any?
+    expression = unwrapGroup(expression)
+    local kind = expression.kind
+    if kind == "Function" then
+        return expression
+    elseif kind == "Local" then
+        local localVariable = expression.localVar
+        if localVariable.written or localVariable.init == nil then
+            return nil
+        end
+        return self:resolveFunctionExpr(localVariable.init)
+    elseif kind == "IndexName" then
+        local base = unwrapGroup(expression.base)
+        if base.kind ~= "Local" or self.constantState == nil then
+            return nil
+        end
+        local localVariable = base.localVar
+        if localVariable.written or localVariable.init == nil or not self.constantState.tableKinds[localVariable] then
+            return nil
+        end
+        local tableNode = unwrapGroup(localVariable.init)
+        if tableNode.kind ~= "Table" then
+            return nil
+        end
+        local match = nil
+        for _, item in ipairs(tableNode.items) do
+            if item.itemKind == "record" or item.itemKind == "general" then
+                local key = if item.key ~= nil then self.constants[item.key] else nil
+                if key == nil then
+                    match = nil
+                elseif key.kind == "string" and key.value ~= "" and key.value == expression.name then
+                    match = item.value
+                end
+            end
+        end
+        if match ~= nil then
+            return self:resolveFunctionExpr(match)
+        end
+        return nil
+    end
+    return nil
+end
+
+function Codegen:constantNumber(expression: any): number?
+    local constant = self.constants[expression]
+    if constant ~= nil and constant.kind == "number" then
+        return constant.value
+    end
+    return nil
+end
+
 function Codegen:literalConstant(expr: any): number?
     if expr.kind == "Number" then
         return self.builder:addConstantNumber(expr.value)
