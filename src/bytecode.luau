@@ -18,6 +18,7 @@ bytecode.CONSTANT_TAG = {
     STRING = 3,
     IMPORT = 4,
     TABLE = 5,
+    CLOSURE = 6,
     TABLE_WITH_CONSTANTS = 8,
 }
 
@@ -81,12 +82,12 @@ local DEFINITIONS = {
     FORNPREP = { id = 56, form = "AD", aux = false, implemented = true },
     FORNLOOP = { id = 57, form = "AD", aux = false, implemented = true },
     FORGLOOP = { id = 58, form = "AD", aux = true, implemented = true },
-    FORGPREP_INEXT = { id = 59 },
+    FORGPREP_INEXT = { id = 59, form = "AD", aux = false, implemented = true },
     FASTCALL3 = { id = 60, form = "ABC", aux = true, implemented = true },
-    FORGPREP_NEXT = { id = 61 },
+    FORGPREP_NEXT = { id = 61, form = "AD", aux = false, implemented = true },
     NATIVECALL = { id = 62 },
     GETVARARGS = { id = 63, form = "ABC", aux = false, implemented = true },
-    DUPCLOSURE = { id = 64 },
+    DUPCLOSURE = { id = 64, form = "AD", aux = false, implemented = true },
     PREPVARARGS = { id = 65, form = "ABC", aux = false, implemented = true },
     LOADKX = { id = 66 },
     JUMPX = { id = 67, form = "E", aux = false, implemented = true },

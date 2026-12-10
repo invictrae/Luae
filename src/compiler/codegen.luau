@@ -350,13 +350,17 @@ function Codegen.new(options: { debugLevel: number, optimizationLevel: number? }
         constants = {},
         tableShapes = {},
         globals = {},
+        getfenvUsed = false,
+        setfenvUsed = false,
         line = 1,
         regTop = 0,
         maxRegTop = 0,
         activeLocals = 0,
-        debugLocals = {},
+        localStack = {},
+        locals = {},
+        freeLocalRegs = {},
+        regUses = {},
         variables = {},
-        captured = {},
         loops = {},
         upvalues = {},
         upvalueList = {},
@@ -406,34 +410,127 @@ function Codegen:bindLocal(localVariable: any, reg: number)
             )
         )
     end
-    self.variables[localVariable] = reg
-    self.debugLocals[#self.debugLocals + 1] = {
+    local record = {
         localVariable = localVariable,
         reg = reg,
+        allocated = true,
+        captured = false,
+        reused = false,
         startpc = self.builder:emitLabel(),
     }
+    self.localStack[#self.localStack + 1] = record
+    self.locals[localVariable] = record
+    self.variables[localVariable] = reg
+    self.regUses[reg] = (self.regUses[reg] or 0) + 1
 end
 
-function Codegen:releaseLocals(count: number)
+-- Returns true when no other live local shares the register, so it can go on the free list.
+function Codegen:releaseLocal(record: any): boolean
+    record.allocated = false
+    self.activeLocals -= 1
+    self.variables[record.localVariable] = nil
+    local uses = (self.regUses[record.reg] or 1) - 1
+    self.regUses[record.reg] = uses
+    return uses == 0
+end
+
+function Codegen:recordDebugLocal(record: any, endpc: number)
+    if self.debugLevel >= 2 then
+        self.builder:addDebugLocal(record.localVariable.name, record.reg, record.startpc, endpc)
+    end
+end
+
+local function insertFreeLocal(list: { any }, record: any)
+    local index = #list + 1
+    while index > 1 and list[index - 1].reg > record.reg do
+        list[index] = list[index - 1]
+        index -= 1
+    end
+    list[index] = record
+end
+
+-- Extra initializers may have side effects, and only locals whose every read folds are safe to drop.
+local function localsRedundant(statement: any): boolean
+    if #statement.values > #statement.vars then
+        return false
+    end
+    for _, localVariable in ipairs(statement.vars) do
+        if localVariable.constantValue == nil then
+            return false
+        end
+    end
+    return true
+end
+
+-- Local registers are released once their last lexical use is behind them, and reused closest to the top first.
+-- shortcut: only lines are compared, so same-line locals are not released until their block ends.
+function Codegen:popStatLocals(owner: any, statement: any, start: number)
+    if self.optimizationLevel == 0 then
+        return
+    end
     local endpc = self.builder:emitLabel()
-    for _ = 1, count do
-        local entry = self.debugLocals[#self.debugLocals]
-        if entry == nil then
-            break
+    for index = start + 1, #self.localStack do
+        local record = self.localStack[index]
+        if record.allocated and not record.reused and not record.captured then
+            local localVariable = record.localVariable
+            if localVariable.owner == owner and not localVariable.nonLexicalUse then
+                local lastUsed = localVariable.lastUsed
+                if lastUsed == nil or statement.line > lastUsed.line then
+                    if self:releaseLocal(record) then
+                        insertFreeLocal(self.freeLocalRegs, record)
+                        record.reused = true
+                    else
+                        self:recordDebugLocal(record, endpc)
+                    end
+                end
+            end
         end
-        self.debugLocals[#self.debugLocals] = nil
-        if self.debugLevel >= 2 then
-            self.builder:addDebugLocal(entry.localVariable.name, entry.reg, entry.startpc, endpc)
+    end
+end
+
+function Codegen:tryReuseLocalReg(): number?
+    local record = table.remove(self.freeLocalRegs)
+    if record == nil then
+        return nil
+    end
+    self:recordDebugLocal(record, self.builder:emitLabel())
+    return record.reg
+end
+
+-- Records the ranges of every local declared after `start` and drops them from the stack.
+function Codegen:popLocals(start: number)
+    local endpc = self.builder:emitLabel()
+    local stack = self.localStack
+    for index = start + 1, #stack do
+        local record = stack[index]
+        if record.reused then
+            -- A register that was never taken again still has its free entry waiting here.
+            for freeIndex = 1, #self.freeLocalRegs do
+                if self.freeLocalRegs[freeIndex] == record then
+                    self:recordDebugLocal(record, endpc)
+                    table.remove(self.freeLocalRegs, freeIndex)
+                    break
+                end
+            end
+            record.allocated = false
+            record.reused = false
+        elseif record.allocated then
+            self:recordDebugLocal(record, endpc)
+            self:releaseLocal(record)
         end
-        self.activeLocals -= 1
+    end
+    for index = #stack, start + 1, -1 do
+        stack[index] = nil
     end
 end
 
 function Codegen:closeLocals(offset: number)
     local first = nil
-    for reg in pairs(self.captured) do
-        if reg >= offset and (first == nil or reg < first) then
-            first = reg
+    for _, record in ipairs(self.localStack) do
+        if record.allocated and record.captured and record.reg >= offset then
+            if first == nil or record.reg < first then
+                first = record.reg
+            end
         end
     end
     if first == nil then
@@ -466,12 +563,13 @@ end
 
 function Codegen:compileBlock(body: { any })
     local mark = self.regTop
-    local localMark = self.activeLocals
+    local localMark = #self.localStack
     for _, statement in ipairs(body) do
+        self:popStatLocals(body, statement, localMark)
         self:compileStat(statement)
     end
     self:closeLocals(mark)
-    self:releaseLocals(self.activeLocals - localMark)
+    self:popLocals(localMark)
     self.regTop = mark
 end
 
@@ -610,23 +708,76 @@ function Codegen:compileIfElse(node: any, target: number)
     self.builder:patchJump(thenLabel, endLabel)
 end
 
+-- Upstream shares a closure only when every upvalue is immutable and either top-level or itself a shareable closure.
+function Codegen:shouldShareClosure(node: any, seen: { any: boolean }?): boolean
+    local info = self.functionInfo[node]
+    if info == nil then
+        return false
+    end
+    seen = seen or {}
+    if seen[node] then
+        return false
+    end
+    seen[node] = true
+    for _, localVariable in ipairs(info.upvalues) do
+        if localVariable.written then
+            return false
+        end
+        if localVariable.functionDepth ~= 0 or localVariable.loopDepth ~= 0 then
+            local init = localVariable.init
+            if init == nil or init.kind ~= "Function" then
+                return false
+            end
+            if init ~= node and not self:shouldShareClosure(init, seen) then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 function Codegen:compileExprFunction(node: any, target: number)
     local info = self.functionInfo[node]
     if info == nil then
         fail(self.line, "function was not collected")
     end
-    local child = self.builder:addChildFunction(info.protoId)
-    self.builder:emitAD(OP.NEWCLOSURE, target, child)
+    local mark = self.regTop
+    local captures = {}
     for _, localVariable in ipairs(info.upvalues) do
         local reg = self.variables[localVariable]
-        if reg ~= nil then
-            self.captured[reg] = true
-            self.builder:emitABC(OP.CAPTURE, CAPTURE.REF, reg, 0)
+        if reg ~= nil and localVariable.written then
+            local record = self.locals[localVariable]
+            if record ~= nil and record.allocated then
+                record.captured = true
+            end
+            captures[#captures + 1] = { kind = CAPTURE.REF, data = reg }
+        elseif reg ~= nil then
+            captures[#captures + 1] = { kind = CAPTURE.VAL, data = reg }
+        elseif localVariable.constantValue ~= nil then
+            local temp = self:alloc(1)
+            self:compileConstant(localVariable.constantValue, temp)
+            captures[#captures + 1] = { kind = CAPTURE.VAL, data = temp }
         else
-            local index = self:addUpvalue(localVariable)
-            self.builder:emitABC(OP.CAPTURE, CAPTURE.UPVAL, index, 0)
+            captures[#captures + 1] = { kind = CAPTURE.UPVAL, data = self:addUpvalue(localVariable) }
         end
     end
+    local child = self.builder:addChildFunction(info.protoId)
+    local shared = -1
+    if self.optimizationLevel >= 1 and not self.setfenvUsed and self:shouldShareClosure(node) then
+        local constant = self.builder:addConstantClosure(info.protoId)
+        if constant < 32768 then
+            shared = constant
+        end
+    end
+    if shared >= 0 then
+        self.builder:emitAD(OP.DUPCLOSURE, target, shared)
+    else
+        self.builder:emitAD(OP.NEWCLOSURE, target, child)
+    end
+    for _, capture in ipairs(captures) do
+        self.builder:emitABC(OP.CAPTURE, capture.kind, capture.data, 0)
+    end
+    self.regTop = mark
 end
 
 function Codegen:compileInterpString(node: any, target: number)
@@ -728,9 +879,9 @@ function Codegen:tryImportChain(node: any, target: number): boolean
     return self:emitImport(target, names)
 end
 
-function Codegen:builtinId(expr: any): number?
+function Codegen:resolveBuiltin(expr: any): (string?, string?)
     if self.optimizationLevel < 1 then
-        return nil
+        return nil, nil
     end
     local owner: string? = nil
     local method: string
@@ -738,12 +889,12 @@ function Codegen:builtinId(expr: any): number?
         local localVariable = expr.localVar
         local init = if localVariable.written then nil else localVariable.init
         if init == nil then
-            return nil
+            return nil, nil
         end
-        return self:builtinId(init)
+        return self:resolveBuiltin(init)
     elseif expr.kind == "Global" then
         if self:globalState(expr.name) ~= "default" then
-            return nil
+            return nil, nil
         end
         method = expr.name
     elseif expr.kind == "IndexName" then
@@ -754,26 +905,40 @@ function Codegen:builtinId(expr: any): number?
             local localVariable = base.localVar
             local init = if localVariable.written then nil else localVariable.init
             if init == nil then
-                return nil
+                return nil, nil
             end
             if init.kind == "Global" then
                 owner = init.name
             elseif init.kind == "Binary" and init.op == "or" and init.left.kind == "Global" then
                 owner = init.left.name
             else
-                return nil
+                return nil, nil
             end
         else
-            return nil
+            return nil, nil
         end
         if owner == nil or self:globalState(owner) ~= "default" then
-            return nil
+            return nil, nil
         end
         method = expr.name
     else
+        return nil, nil
+    end
+    return owner, method
+end
+
+function Codegen:builtinId(expr: any): number?
+    local owner, method = self:resolveBuiltin(expr)
+    if method == nil then
         return nil
     end
     return registry.fastcallId(owner, method)
+end
+
+-- The loop fast forms only trust a bare global (or a local aliasing one), never a library member.
+function Codegen:isBuiltinGlobal(expr: any, name: string): boolean
+    local owner, method = self:resolveBuiltin(expr)
+    return owner == nil and method == name
 end
 
 function Codegen:literalConstant(expr: any): number?
@@ -1540,18 +1705,43 @@ function Codegen:compileStat(node: any)
     local builder = self.builder
 
     if kind == "Local" then
+        -- A local whose every read folds to a constant needs no register and no debug range.
+        if self.optimizationLevel >= 1 and localsRedundant(node) then
+            return
+        end
         local count = #node.vars
+        if self.optimizationLevel >= 1 and count == 1 and #node.values == 1 then
+            local value = node.values[1]
+            local localVariable = node.vars[1]
+            if value.kind == "Local" then
+                local source = value.localVar
+                local sourceReg = self.variables[source]
+                if sourceReg ~= nil and not localVariable.written and not source.written then
+                    self:bindLocal(localVariable, sourceReg)
+                    return
+                end
+            end
+            local reused = self:tryReuseLocalReg()
+            if reused ~= nil then
+                self:compileExpr(value, reused)
+                self:bindLocal(localVariable, reused)
+                return
+            end
+        end
         local regs = self:alloc(count)
         self:compileExprList(regs, count, node.values)
         for index, localVariable in ipairs(node.vars) do
             self:bindLocal(localVariable, regs + index - 1)
         end
     elseif kind == "LocalFunction" then
-        local reg = self:alloc(1)
+        local reg = if self.optimizationLevel >= 1 then self:tryReuseLocalReg() else nil
+        if reg == nil then
+            reg = self:alloc(1)
+        end
         self:bindLocal(node.localVar, reg)
         self:compileExpr(node.func, reg)
         -- The local exists only once its closure has been built.
-        self.debugLocals[#self.debugLocals].startpc = self.builder:emitLabel()
+        self.locals[node.localVar].startpc = self.builder:emitLabel()
     elseif kind == "FunctionStat" then
         local mark = self.regTop
         local reg = self:alloc(1)
@@ -1658,9 +1848,10 @@ function Codegen:compileStat(node: any)
         }
         self.loops[#self.loops + 1] = loop
         local mark = self.regTop
-        local localMark = self.activeLocals
+        local localMark = #self.localStack
         local loopLabel = builder:emitLabel()
         for _, statement in ipairs(node.body) do
+            self:popStatLocals(node.body, statement, localMark)
             self:compileStat(statement)
         end
         local continueLabel = builder:emitLabel()
@@ -1682,7 +1873,7 @@ function Codegen:compileStat(node: any)
         for _, jump in ipairs(loop.continueJumps) do
             builder:patchJump(jump, continueLabel)
         end
-        self:releaseLocals(self.activeLocals - localMark)
+        self:popLocals(localMark)
         self.loops[#self.loops] = nil
     elseif kind == "For" then
         local loop = {
@@ -1693,7 +1884,7 @@ function Codegen:compileStat(node: any)
         }
         self.loops[#self.loops + 1] = loop
         local mark = self.regTop
-        local localMark = self.activeLocals
+        local localMark = #self.localStack
         local regs = self:alloc(3)
         self:compileExpr(node.from, regs + 2)
         self:compileExpr(node.to, regs)
@@ -1722,7 +1913,7 @@ function Codegen:compileStat(node: any)
         for _, jump in ipairs(loop.continueJumps) do
             builder:patchJump(jump, continueLabel)
         end
-        self:releaseLocals(self.activeLocals - localMark)
+        self:popLocals(localMark)
         self.regTop = mark
         self.loops[#self.loops] = nil
     elseif kind == "ForIn" then
@@ -1734,22 +1925,37 @@ function Codegen:compileStat(node: any)
         }
         self.loops[#self.loops + 1] = loop
         local mark = self.regTop
-        local localMark = self.activeLocals
+        local localMark = #self.localStack
         local regs = self:alloc(3)
         self:compileExprList(regs, 3, node.values)
         self:alloc(math.max(#node.vars, 2))
         for index, localVariable in ipairs(node.vars) do
             self:bindLocal(localVariable, regs + 3 + index - 1)
         end
+        local skipOp = OP.FORGPREP
+        if self.optimizationLevel >= 1 and #node.vars <= 2 then
+            local values = node.values
+            if #values == 1 and values[1].kind == "Call" then
+                if self:isBuiltinGlobal(values[1].callee, "ipairs") then
+                    skipOp = OP.FORGPREP_INEXT
+                elseif self:isBuiltinGlobal(values[1].callee, "pairs") then
+                    skipOp = OP.FORGPREP_NEXT
+                end
+            elseif #values == 2 and not self.getfenvUsed and not self.setfenvUsed then
+                if self:isBuiltinGlobal(values[1], "next") then
+                    skipOp = OP.FORGPREP_NEXT
+                end
+            end
+        end
         local prepLabel = builder:emitLabel()
-        builder:emitAD(OP.FORGPREP, regs, 0)
+        builder:emitAD(skipOp, regs, 0)
         local loopLabel = builder:emitLabel()
         self:compileBlock(node.body)
         self:closeLocals(loop.localOffset)
         local continueLabel = builder:emitLabel()
         local backLabel = builder:emitLabel()
         builder:emitAD(OP.FORGLOOP, regs, 0)
-        builder:emitAux(#node.vars)
+        builder:emitAux((if skipOp == OP.FORGPREP_INEXT then 2147483648 else 0) + #node.vars)
         local endLabel = builder:emitLabel()
         builder:patchJump(prepLabel, backLabel)
         builder:patchJump(backLabel, loopLabel)
@@ -1759,7 +1965,7 @@ function Codegen:compileStat(node: any)
         for _, jump in ipairs(loop.continueJumps) do
             builder:patchJump(jump, continueLabel)
         end
-        self:releaseLocals(self.activeLocals - localMark)
+        self:popLocals(localMark)
         self.regTop = mark
         self.loops[#self.loops] = nil
     elseif kind == "Break" then
@@ -1806,9 +2012,11 @@ function Codegen:saveState(): any
         regTop = self.regTop,
         maxRegTop = self.maxRegTop,
         activeLocals = self.activeLocals,
-        debugLocals = self.debugLocals,
+        localStack = self.localStack,
+        locals = self.locals,
+        freeLocalRegs = self.freeLocalRegs,
+        regUses = self.regUses,
         variables = self.variables,
-        captured = self.captured,
         loops = self.loops,
         upvalues = self.upvalues,
         upvalueList = self.upvalueList,
@@ -1820,9 +2028,11 @@ function Codegen:restoreState(state: any)
     self.regTop = state.regTop
     self.maxRegTop = state.maxRegTop
     self.activeLocals = state.activeLocals
-    self.debugLocals = state.debugLocals
+    self.localStack = state.localStack
+    self.locals = state.locals
+    self.freeLocalRegs = state.freeLocalRegs
+    self.regUses = state.regUses
     self.variables = state.variables
-    self.captured = state.captured
     self.loops = state.loops
     self.upvalues = state.upvalues
     self.upvalueList = state.upvalueList
@@ -1832,9 +2042,11 @@ function Codegen:resetFunctionState()
     self.regTop = 0
     self.maxRegTop = 0
     self.activeLocals = 0
-    self.debugLocals = {}
+    self.localStack = {}
+    self.locals = {}
+    self.freeLocalRegs = {}
+    self.regUses = {}
     self.variables = {}
-    self.captured = {}
     self.loops = {}
     self.upvalues = {}
     self.upvalueList = {}
@@ -1859,12 +2071,13 @@ function Codegen:compileFunction(node: any)
         end
     end
     for _, statement in ipairs(node.body) do
+        self:popStatLocals(node.body, statement, 0)
         self:compileStat(statement)
     end
     self:closeLocals(0)
     self:emitLine(node)
     self.builder:emitABC(OP.RETURN, 0, 1, 0)
-    self:releaseLocals(self.activeLocals)
+    self:popLocals(0)
     local upvalues = self.upvalueList
     if self.debugLevel >= 2 then
         for _, localVariable in ipairs(upvalues) do
@@ -1896,12 +2109,13 @@ function Codegen:compileChunk(tree: any): string
     self:emitLine(tree)
     builder:emitABC(OP.PREPVARARGS, 0, 0, 0)
     for _, statement in ipairs(tree.body) do
+        self:popStatLocals(tree.body, statement, 0)
         self:compileStat(statement)
     end
     self:closeLocals(0)
     self:emitLine(tree)
     builder:emitABC(OP.RETURN, 0, 1, 0)
-    self:releaseLocals(self.activeLocals)
+    self:popLocals(0)
     builder:endFunction(math.max(self.maxRegTop, 1), 0)
     self:restoreState(saved)
     return builder:finalize(main)
@@ -1909,7 +2123,10 @@ end
 
 function codegen.compile(tree: any, options: { debugLevel: number, optimizationLevel: number? }): string
     local instance = Codegen.new(options)
-    instance.globals = analysis.run(tree)
+    local tracked = analysis.run(tree)
+    instance.globals = tracked.globals
+    instance.getfenvUsed = tracked.getfenvUsed
+    instance.setfenvUsed = tracked.setfenvUsed
     if instance.optimizationLevel >= 1 then
         instance.constants = constants.run(tree)
         instance.tableShapes = shapes.run(tree)

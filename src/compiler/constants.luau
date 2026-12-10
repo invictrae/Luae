@@ -128,6 +128,7 @@ local function recordValue(state: any, localVariable: any, constant: any)
             state.tableLocals[localVariable] = constant
         end
     else
+        localVariable.constantValue = constant
         state.locals[localVariable] = constant
     end
 end

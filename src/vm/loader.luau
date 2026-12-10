@@ -251,13 +251,22 @@ local function validateCode(
             if target < 1 or target > sizeCode then
                 invalid("jump target out of range")
             end
+        elseif op == OP.FORGPREP_INEXT or op == OP.FORGPREP_NEXT then
+            if a + 4 >= maxStack then
+                invalid("register out of range")
+            end
+            local target = pc + 1 + bytecode.decodeD(word)
+            if target < 1 or target > sizeCode then
+                invalid("jump target out of range")
+            end
         elseif op == OP.FORGLOOP then
             if pc == sizeCode then
                 invalid("missing FORGLOOP aux")
             end
             local aux = code[pc + 1]
             local count = aux % 256
-            if count < 1 or aux ~= count then
+            -- The high bit marks the ipairs traversal; every other bit must be the variable count.
+            if count < 1 or (aux - count) % 2 ^ 31 ~= 0 then
                 invalid("invalid FORGLOOP aux")
             end
             if a + 2 + count >= maxStack then
@@ -268,6 +277,14 @@ local function validateCode(
                 invalid("jump target out of range")
             end
             pc += 1
+        elseif op == OP.DUPCLOSURE then
+            local d = bytecode.decodeD(word)
+            if d < 0 or d >= sizeK then
+                invalid("constant index out of range")
+            end
+            if constantKinds[d + 1] ~= TAG.CLOSURE then
+                invalid("DUPCLOSURE constant is not a closure")
+            end
         elseif op == OP.CONCAT then
             if b > c or c >= maxStack then
                 invalid("register out of range")
@@ -504,6 +521,13 @@ local function parse(blob: string, root: any, environment: any): any
                 constants[constantIndex] = strings[id]
             elseif tag == TAG.IMPORT then
                 constants[constantIndex] = resolveImport(root, environment, constants, readU32("import id"))
+            elseif tag == TAG.CLOSURE then
+                local protoId = readVarInt("closure proto")
+                if protoId >= protoIndex then
+                    invalid("closure constant refers to a later proto")
+                end
+                -- The descriptor is filled in by DUPCLOSURE the first time it runs.
+                constants[constantIndex] = { proto = protos[protoId + 1] }
             elseif tag == TAG.TABLE or tag == TAG.TABLE_WITH_CONSTANTS then
                 local withConstants = tag == TAG.TABLE_WITH_CONSTANTS
                 local keyCount = readVarInt("table key count")

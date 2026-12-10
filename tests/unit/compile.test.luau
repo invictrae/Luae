@@ -275,7 +275,8 @@ local mainLocals = {}
 for _, entry in ipairs(debugTwoModule.protos[3].debugLocals or {}) do
     mainLocals[entry.name] = true
 end
-assert(mainLocals.top and mainLocals.outer, "g2 omitted main locals")
+-- `top` is a redundant local at O1: every read folds, so upstream records no debug entry for it.
+assert(mainLocals.outer and not mainLocals.top, "g2 recorded the wrong main locals")
 for _, proto in ipairs(debugTwoModule.protos) do
     for _, entry in ipairs(proto.debugLocals or {}) do
         assert(entry.startpc <= entry.endpc and entry.endpc <= #proto.code, "a debug local range is out of bounds")
@@ -409,9 +410,13 @@ exhaustion(
 )
 
 local manyLocals = {}
+local manyReads = {}
 for index = 1, 201 do
-    manyLocals[index] = "local a" .. index .. " = " .. index
+    -- A vararg initializer is not a constant, so no local is eliminated before the limit is reached.
+    manyLocals[index] = "local a" .. index .. " = ..."
+    manyReads[index] = "a" .. index
 end
+manyLocals[#manyLocals + 1] = "print(" .. table.concat(manyReads, ",") .. ")"
 exhaustion("local debug table", table.concat(manyLocals, "\n"), 201, "exceeded limit 200")
 
 local upvalueOuterLocals = {}

@@ -994,6 +994,58 @@ function runFrames(context: any): any
             end
             registers[a] = makeClosure(context, child, upvalues, frame.source, frameEnvironment(context, frame))
             nextPc = capturePc
+        elseif op == OP.DUPCLOSURE then
+            local descriptor = constants[decodeD(word) + 1]
+            local child = descriptor.proto
+            local metadata = context.closures[frame.closure]
+            local environment = frameEnvironment(context, frame)
+            local closure = descriptor.closure
+            local reuse = closure ~= nil and descriptor.environment == environment
+            if reuse then
+                for index = 1, child.nups do
+                    local capture = code[pc + index]
+                    local kind = math.floor(capture / 256) % 256
+                    local slot = math.floor(capture / 65536) % 256
+                    local value
+                    if kind == CAPTURE.VAL then
+                        value = registers[slot]
+                    elseif kind == CAPTURE.UPVAL then
+                        value = readCell(metadata.upvalues[slot + 1])
+                    else
+                        error("luae: DUPCLOSURE captured a register by reference", 0)
+                    end
+                    if not rawequal(context.closures[closure].upvalues[index].value, value) then
+                        reuse = false
+                        break
+                    end
+                end
+            end
+            if not reuse then
+                local first = descriptor.closure == nil
+                local upvalues = table.create(child.nups)
+                -- The target register is filled before the captures run, so a self-recursive closure captures itself.
+                closure = makeClosure(context, child, upvalues, frame.source, environment)
+                registers[a] = closure
+                for index = 1, child.nups do
+                    local capture = code[pc + index]
+                    local kind = math.floor(capture / 256) % 256
+                    local slot = math.floor(capture / 65536) % 256
+                    if kind == CAPTURE.VAL then
+                        upvalues[index] = { open = false, value = registers[slot] }
+                    elseif kind == CAPTURE.UPVAL then
+                        upvalues[index] = { open = false, value = readCell(metadata.upvalues[slot + 1]) }
+                    else
+                        error("luae: DUPCLOSURE captured a register by reference", 0)
+                    end
+                end
+                -- Only the first capture set is compared later; a mismatch always duplicates.
+                if first then
+                    descriptor.closure = closure
+                    descriptor.environment = environment
+                end
+            end
+            registers[a] = closure
+            nextPc = pc + 1 + child.nups
         elseif op == OP.NAMECALL then
             local name = constants[code[pc + 1] + 1]
             local object = registers[b]
@@ -1174,23 +1226,51 @@ function runFrames(context: any): any
         elseif op == OP.FORGPREP then
             prepareGenericLoop(context, registers, a)
             nextPc = pc + 1 + decodeD(word)
+        elseif op == OP.FORGPREP_INEXT or op == OP.FORGPREP_NEXT then
+            -- The call left (builtin, state, index) in the three registers; the fast traversal only replaces it
+            -- when the environment is safe and the state/index pair still matches the builtin protocol.
+            local target = registers[a + 1]
+            local ready
+            if op == OP.FORGPREP_INEXT then
+                ready = type(target) == "table" and registers[a + 2] == 0
+            else
+                ready = type(target) == "table" and registers[a + 2] == nil
+            end
+            if ready and environments.isSafe(frameEnvironment(context, frame)) then
+                registers[a] = context.tableIterator
+                registers[a + 1] = { target = target, mode = if op == OP.FORGPREP_INEXT then "ipairs" else "next" }
+            elseif type(registers[a]) ~= "function" then
+                raiseVm(context, errors.iterate(typeName(context, registers[a])))
+            end
+            nextPc = pc + 1 + decodeD(word)
         elseif op == OP.FORGLOOP then
             local aux = code[pc + 1]
             local count = aux % 256
             local iterator = registers[a]
             if iterator == context.tableIterator then
                 local state = registers[a + 1]
-                local index = state.index
                 local key, value
-                repeat
-                    index += 1
-                    if index > #state.keys then
-                        break
+                if state.mode == "next" then
+                    local ok
+                    ok, key, value = pcall(context.adapter.raw.next, state.target, registers[a + 2])
+                    if not ok then
+                        raiseVm(context, errors.invalidKeyToNext())
                     end
-                    key = state.keys[index]
+                elseif state.mode == "ipairs" then
+                    key = registers[a + 2] + 1
                     value = context.adapter.raw.get(state.target, key)
-                until value ~= nil
-                state.index = index
+                else
+                    local index = state.index
+                    repeat
+                        index += 1
+                        if index > #state.keys then
+                            break
+                        end
+                        key = state.keys[index]
+                        value = context.adapter.raw.get(state.target, key)
+                    until value ~= nil
+                    state.index = index
+                end
                 if value == nil then
                     nextPc = pc + 2
                 else
