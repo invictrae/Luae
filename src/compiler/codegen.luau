@@ -348,6 +348,7 @@ function Codegen.new(options: { debugLevel: number, optimizationLevel: number? }
         debugLevel = options.debugLevel,
         optimizationLevel = options.optimizationLevel or 1,
         constants = {},
+        constantState = nil,
         tableShapes = {},
         globals = {},
         getfenvUsed = false,
@@ -1544,6 +1545,15 @@ end
 function Codegen:compileExprN(node: any, target: number, count: number): boolean
     local mark = self.regTop
     local multret = false
+    local constant = self.constants[node]
+    if constant ~= nil then
+        self:compileConstant(constant, target)
+        for index = 2, count do
+            self.builder:emitABC(OP.LOADNIL, target + index - 1, 0, 0)
+        end
+        self.regTop = mark
+        return false
+    end
     if count == 0 then
         if node.kind == "Call" then
             self.regTop = target
@@ -2132,7 +2142,13 @@ function codegen.compile(tree: any, options: { debugLevel: number, optimizationL
     instance.getfenvUsed = tracked.getfenvUsed
     instance.setfenvUsed = tracked.setfenvUsed
     if instance.optimizationLevel >= 1 then
-        instance.constants = constants.run(tree)
+        instance.constantState = constants.run(tree, {
+            optimizationLevel = instance.optimizationLevel,
+            getfenvUsed = instance.getfenvUsed,
+            setfenvUsed = instance.setfenvUsed,
+            globals = instance.globals,
+        })
+        instance.constants = instance.constantState.values
         instance.tableShapes = shapes.run(tree)
     end
     return instance:compileChunk(tree)

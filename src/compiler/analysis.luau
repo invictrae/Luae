@@ -17,12 +17,14 @@ local function recordUse(state: any, localVariable: any)
     localVariable.lastUseStatement = state.currentStatement
     if localVariable.functionDepth < state.functionDepth then
         localVariable.nonLexicalUse = true
+        localVariable.captured = true
     end
 end
 
 local function visitFunction(state: any, expr: any)
     local savedBlock = state.block
     local savedLoopDepth = state.loopDepth
+    expr.functionDepth = state.functionDepth
     state.functionDepth += 1
     state.loopDepth = 0
     state.block = expr.body
