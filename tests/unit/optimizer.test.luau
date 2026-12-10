@@ -149,6 +149,11 @@ assert(
     findOp("local m = math\nm = {}\nreturn m.abs(-1)", "FASTCALL1") == nil,
     "a written library alias was fast-called"
 )
+assert(findOp("local f = math.abs\nreturn f(-1)", "FASTCALL1") ~= nil, "a local function alias was not fast-called")
+assert(
+    findOp("local t = { pcall = print }\nreturn t.pcall(1)", "FASTPCALL") == nil,
+    "a member named pcall used FASTPCALL"
+)
 
 -- Compiling the same source twice at O1 is byte-identical.
 local twiceSource = [[
@@ -165,6 +170,7 @@ do
 local m = math
 local boom = { pcall(error, "boom") }
 local bad = { pcall(function() return m.abs({}) end) }
+local t = { pcall = m.abs }
 local values = {
     m.abs(-1),
     m.max(1, 2),
@@ -173,6 +179,7 @@ local values = {
     string.sub("abcd", 2),
     bit32.band(7, 3),
     select("#", 1, 2),
+    t.pcall(-1),
     tostring(boom[1]),
     tostring(boom[2]),
     tostring(bad[1]),

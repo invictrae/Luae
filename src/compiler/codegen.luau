@@ -692,7 +692,14 @@ function Codegen:builtinId(expr: any): number?
     end
     local owner: string? = nil
     local method: string
-    if expr.kind == "Global" then
+    if expr.kind == "Local" then
+        local localVariable = expr.localVar
+        local init = if localVariable.written then nil else localVariable.init
+        if init == nil then
+            return nil
+        end
+        return self:builtinId(init)
+    elseif expr.kind == "Global" then
         if self:globalState(expr.name) ~= "default" then
             return nil
         end
@@ -768,7 +775,7 @@ function Codegen:planFastcall(node: any): any?
 end
 
 function Codegen:planFastPcall(node: any): any?
-    if #node.args < 1 or not self:canImportGlobal(node.callee) then
+    if #node.args < 1 or node.callee.kind ~= "Global" or not self:canImportGlobal(node.callee) then
         return nil
     end
     local name = node.callee.name
