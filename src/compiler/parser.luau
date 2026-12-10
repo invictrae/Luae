@@ -880,7 +880,7 @@ function parseFunctionBody(hasSelf: boolean, debugName: string?, functionLine: n
     loopDepth = savedLoopDepth
     expectKeyword("end")
     popScope()
-    return ast.functionExpr(params, vararg, body, line, debugName)
+    return ast.functionExpr(params, vararg, body, line, debugName, hasSelf)
 end
 
 local function parseExpressionStatement(): ast.Stat

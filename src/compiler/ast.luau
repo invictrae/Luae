@@ -87,8 +87,21 @@ function ast.vararg(line: number): any
     return node("Vararg", line, {})
 end
 
-function ast.functionExpr(params: { Local }, vararg: boolean, body: { Stat }, line: number, debugName: string?): any
-    return node("Function", line, { params = params, vararg = vararg, body = body, debugName = debugName })
+function ast.functionExpr(
+    params: { Local },
+    vararg: boolean,
+    body: { Stat },
+    line: number,
+    debugName: string?,
+    method: boolean?
+): any
+    return node("Function", line, {
+        params = params,
+        vararg = vararg,
+        body = body,
+        debugName = debugName,
+        method = method == true,
+    })
 end
 
 function ast.tableConstructor(items: { any }, line: number): any
