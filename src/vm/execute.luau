@@ -718,19 +718,23 @@ local function invokeHostValue(context: any, callee: any, args: any): any
     return results
 end
 
-local function fastResults(context: any, frame: any, callee: any, args: any, ra: number, nresults: number)
-    local results = invokeHostValue(context, callee, args)
+local function storeResults(frame: any, base: number, results: any, nresults: number)
     local registers = frame.registers
     if nresults < 0 then
         for index = 1, results.n do
-            registers[ra + index - 1] = results[index]
+            registers[base + index - 1] = results[index]
         end
-        frame.top = ra + results.n
+        frame.top = base + results.n
     else
         for index = 1, nresults do
-            registers[ra + index - 1] = results[index]
+            registers[base + index - 1] = results[index]
         end
     end
+end
+
+local function fastResults(context: any, frame: any, callee: any, args: any, ra: number, nresults: number)
+    local results = invokeHostValue(context, callee, args)
+    storeResults(frame, ra, results, nresults)
 end
 
 local function protectedCall(context: any, kind: string, callee: any, args: any, handler: any): any
@@ -861,16 +865,7 @@ local function callValue(context: any, callee: any, base: number, argc: number, 
         end
     end
     local results = invokeHostValue(context, callee, args)
-    if nresults < 0 then
-        for index = 1, results.n do
-            frame.registers[base + index - 1] = results[index]
-        end
-        frame.top = base + results.n
-    else
-        for index = 1, nresults do
-            frame.registers[base + index - 1] = results[index]
-        end
-    end
+    storeResults(frame, base, results, nresults)
 end
 
 function runFrames(context: any): any
@@ -1021,13 +1016,7 @@ function runFrames(context: any): any
             frame.pc = nextPc
             callValue(context, registers[a], a, argc, nresults, frame)
             continue
-        elseif
-            op == OP.FASTCALL
-            or op == OP.FASTCALL1
-            or op == OP.FASTCALL2
-            or op == OP.FASTCALL2K
-            or op == OP.FASTCALL3
-        then
+        elseif bytecode.isFastcall(op) and op ~= OP.FASTPCALL then
             local call = code[pc + 1 + c]
             local ra = math.floor(call / 256) % 256
             local nresults = math.floor(call / 16777216) % 256 - 1

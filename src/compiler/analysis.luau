@@ -1,4 +1,4 @@
--- Value tracking: which globals are written anywhere in the chunk and what initializer each local has.
+-- Value tracking records which globals are written anywhere in the chunk and what initializer each local has.
 local analysis = {}
 
 local WRITTEN = "written"

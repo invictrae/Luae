@@ -8,18 +8,8 @@ local function invalid(detail: string): never
     error({ invalid = detail }, 0)
 end
 
-local function isFastcall(op: number): boolean
-    return op == OP.FASTCALL
-        or op == OP.FASTCALL1
-        or op == OP.FASTCALL2
-        or op == OP.FASTCALL2K
-        or op == OP.FASTCALL3
-        or op == OP.FASTPCALL
-end
-
-local function hasFastcallAux(op: number): boolean
-    return op == OP.FASTCALL2 or op == OP.FASTCALL2K or op == OP.FASTCALL3
-end
+local isFastcall = bytecode.isFastcall
+local hasFastcallAux = bytecode.fastcallHasAux
 
 local function validateCode(
     code: { number },
@@ -269,8 +259,10 @@ local function validateCode(
     end
 end
 
+local MAX_METATABLE_DEPTH = 10
+
 local function lookup(value: any, key: any): any
-    for _ = 1, 10 do
+    for _ = 1, MAX_METATABLE_DEPTH do
         if type(value) ~= "table" then
             return nil
         end
