@@ -49,6 +49,7 @@ end
 
 scan("src")
 scan("tests")
+scan("bench")
 
 if #offenders > 0 then
     table.sort(offenders)

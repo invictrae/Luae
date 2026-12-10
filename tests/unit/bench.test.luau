@@ -79,3 +79,11 @@ local quiet = gates.quick({ arith = { O1 = record(0.82, 0.01, 100) } }, { "arith
 assert(#quiet.warnings == 0, "a quick run inside the baseline warning warned")
 
 print("ok   bench")
+
+assert(
+    gates.needsCorpusConfirmation({ arith = caseRuns(1.0, 0.9, 0.95) }, { "arith" }),
+    "a corpus speed geomean on its budget did not confirm"
+)
+local comfortable = { arith = caseRuns(1.0, 0.7, 0.9) }
+comfortable.arith.O1.chunk_bytes = 90
+assert(not gates.needsCorpusConfirmation(comfortable, { "arith" }), "a comfortable corpus did not stay unconfirmed")
