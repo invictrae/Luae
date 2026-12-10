@@ -163,7 +163,7 @@ return {
         newproxy = newproxy,
     },
     output = {
-        -- The host stdio.write yields, which a VM thread cannot survive, so print synchronously instead.
+        -- shortcut: host print writes whole lines, and stdio.write yields inside a VM thread.
         write = function(text: string)
             hostPrint(if text:sub(-1) == "\n" then text:sub(1, -2) else text)
         end,
