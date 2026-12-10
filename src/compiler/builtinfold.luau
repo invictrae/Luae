@@ -36,7 +36,11 @@ local function stringConstant(constant: any): string?
 end
 
 local function round(value: number): number
-    return if value >= 0 then math.floor(value + 0.5) else math.ceil(value - 0.5)
+    local rounded = if value >= 0 then math.floor(value) else math.ceil(value)
+    if math.abs(value - rounded) >= 0.5 then
+        rounded += if value >= 0 then 1 else -1
+    end
+    return rounded
 end
 
 local function isnan(value: number): boolean

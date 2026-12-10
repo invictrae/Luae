@@ -251,7 +251,8 @@ function analyze(state: any, node: any): any?
             local owner, method = resolveGlobal(state, node.callee)
             if method ~= nil and builtinfold.isFoldable(owner, method) then
                 local foldable = true
-                for _, argument in ipairs(arguments) do
+                for index = 1, #node.args do
+                    local argument = arguments[index]
                     if argument == nil or argument.kind == "table" then
                         foldable = false
                         break
