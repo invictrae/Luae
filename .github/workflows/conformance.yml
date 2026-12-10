@@ -1,0 +1,107 @@
+name: Conformance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  oracle:
+    name: oracle
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Fetch the pinned upstream checkout
+        run: just oracle-fetch
+      - name: Compute the cache pins
+        id: pins
+        shell: pwsh
+        run: |
+          $upstream = Get-ChildItem build -Directory -Filter 'upstream-*' | Select-Object -First 1
+          if ($null -eq $upstream) { throw 'oracle-fetch did not create an upstream checkout' }
+          $commit = (git -C $upstream.FullName rev-parse HEAD).Trim()
+          $cmake = (& cmake --version | Select-Object -First 1).Trim()
+          $ninja = (& ninja --version).Trim()
+          $bytes = [Text.Encoding]::UTF8.GetBytes(@($cmake, $ninja, $env:VCToolsVersion) -join "`n")
+          $toolchain = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant().Substring(0, 16)
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "commit=$commit"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "toolchain=$toolchain"
+      - name: Restore the oracle build cache
+        uses: actions/cache@v6
+        with:
+          path: build/upstream-*/build-oracle
+          key: oracle-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ steps.pins.outputs.commit }}-${{ steps.pins.outputs.toolchain }}
+      - name: Discard a cache with a mismatched pin
+        shell: pwsh
+        run: |
+          $upstream = (Get-ChildItem build -Directory -Filter 'upstream-*' | Select-Object -First 1).FullName
+          $build = Join-Path $upstream 'build-oracle'
+          $pin = Join-Path $build 'pin.txt'
+          if (-not (Test-Path -LiteralPath $pin)) {
+            if (Test-Path -LiteralPath $build) { Remove-Item -Recurse -Force -LiteralPath $build }
+            exit 0
+          }
+          $pinned = (Select-String -LiteralPath $pin -Pattern '^commit=(.+)$').Matches.Groups[1].Value
+          $head = (git -C $upstream rev-parse HEAD).Trim()
+          if ($pinned -ne $head) {
+            Remove-Item -Recurse -Force -LiteralPath $build
+            Write-Host "discarded oracle cache: pin records $pinned, checkout is $head"
+          }
+      - name: Build the oracle
+        run: just oracle-build
+      - name: Run lane A
+        shell: bash
+        run: just oracle | tee oracle.log
+      - name: Upload the result records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: oracle-records-${{ github.run_attempt }}
+          path: oracle.log
+          retention-days: 7
+          if-no-files-found: warn
+
+  conformance:
+    name: conformance
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Fetch the pinned upstream checkout
+        run: just oracle-fetch
+      - name: Install the pinned Luau
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:RUNNER_TEMP 'tools'
+          $zip = Join-Path $env:RUNNER_TEMP 'luau.zip'
+          Invoke-WebRequest -Uri 'https://github.com/luau-lang/luau/releases/download/0.749/luau-windows.zip' -OutFile $zip
+          $expected = '69801e99955eb93a9cb01c74d6deb6ab289f80d61fe53a46c2d09abb75a17327'
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Luau SHA-256 mismatch: expected $expected, got $actual"
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $tools -Force
+      - name: Run the gating matrix
+        shell: bash
+        run: just conformance | tee conformance.log
+      - name: Upload the result records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: conformance-records-${{ github.run_attempt }}
+          path: conformance.log
+          retention-days: 7
+          if-no-files-found: warn
