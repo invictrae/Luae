@@ -137,7 +137,8 @@ function visitStat(state: any, statement: any)
             visitExpr(state, value)
         end
     elseif kind == "CompoundAssign" then
-        assign(state, statement.var)
+        -- upstream predicts no field or index for compound assignment, it only visits the operands
+        visitExpr(state, statement.var)
         visitExpr(state, statement.value)
     elseif kind == "FunctionStat" then
         assign(state, statement.target)
