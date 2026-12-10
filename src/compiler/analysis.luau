@@ -7,10 +7,10 @@ local MUTABLE = "mutable"
 
 local visitStat
 
-local function declare(state: any, localVariable: any)
+local function declare(state: any, localVariable: any, block: any?)
     localVariable.functionDepth = state.functionDepth
     localVariable.loopDepth = state.loopDepth
-    localVariable.block = state.block
+    localVariable.block = block
 end
 
 local function recordUse(state: any, localVariable: any)
@@ -114,14 +114,14 @@ function visitStat(state: any, statement: any)
     if kind == "Local" then
         for index, localVariable in ipairs(statement.vars) do
             localVariable.init = statement.values[index]
-            declare(state, localVariable)
+            declare(state, localVariable, state.block)
         end
         for _, value in ipairs(statement.values) do
             visitExpr(state, value)
         end
     elseif kind == "LocalFunction" then
         statement.localVar.init = statement.func
-        declare(state, statement.localVar)
+        declare(state, statement.localVar, state.block)
         visitExpr(state, statement.func)
     elseif kind == "Assign" then
         for _, target in ipairs(statement.vars) do
@@ -165,7 +165,7 @@ function visitStat(state: any, statement: any)
         visitExpr(state, statement.to)
         visitExpr(state, statement.step)
         state.loopDepth += 1
-        declare(state, statement.var)
+        declare(state, statement.var, nil)
         visitBlock(state, statement.body)
         state.loopDepth -= 1
     elseif kind == "ForIn" then
@@ -174,7 +174,7 @@ function visitStat(state: any, statement: any)
         end
         state.loopDepth += 1
         for _, localVariable in ipairs(statement.vars) do
-            declare(state, localVariable)
+            declare(state, localVariable, nil)
         end
         visitBlock(state, statement.body)
         state.loopDepth -= 1
