@@ -729,8 +729,9 @@ function Codegen:shouldShareClosure(node: any, seen: { any: boolean }?): boolean
         end
         if localVariable.functionDepth ~= 0 or localVariable.loopDepth ~= 0 then
             local init = localVariable.init
-            if init == nil or init.kind ~= "Function" then
-                return false
+            if init == nil or init.kind ~= "Function" or (init ~= node and not self:shouldShareClosure(init, seen)) then
+                shareable = false
+                break
             end
         end
     end
