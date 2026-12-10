@@ -594,6 +594,66 @@ do
     assert(assert(run(source, { optimizationLevel = 0 }))[1] == 120, "recursion failed at O0")
     assert(assert(run(source, { optimizationLevel = 1 }))[1] == 120, "recursion failed at O1")
 end
+do
+    -- Two sibling upvalues may pass through the same nested function without blocking each other's sharing check.
+    local source = [[
+local function make()
+    local function leaf() return 1 end
+    local a = function() return leaf end
+    local b = function() return leaf end
+    return function() return a, b end
+end
+return make() == make()
+]]
+    assert(assert(run(source, { optimizationLevel = 0 }))[1] == false, "O0 shared a diamond closure")
+    assert(assert(run(source, { optimizationLevel = 1 }))[1] == true, "a diamond closure was not shared")
+end
+do
+    -- A captured local can reuse a register freed before the loop, and the loop must still close it every iteration.
+    local source = [[
+local dead = ...
+local fs = {}
+for i = 1, 3 do
+    local n = 0
+    fs[i] = function() n += 1 return n end
+    n = i
+end
+return fs[1](), fs[2](), fs[3]()
+]]
+    local zero, one = runBoth(source)
+    for index = 1, 3 do
+        assert(zero[index] == one[index], "a per-iteration cell leaked at index " .. index)
+    end
+    assert(one[1] == 2 and one[2] == 3 and one[3] == 4, "a per-iteration cell closed with the wrong value")
+end
+do
+    -- Arguments are never released early, so their debug range covers the whole function.
+    local module = compileModule(
+        "local function outer(a)\n    local b = a + 1\n    return b\nend\nreturn outer(1)",
+        { debugLevel = 2 }
+    )
+    local outer = nil
+    for _, candidate in ipairs(module.protos) do
+        if candidate.debugName == "outer" then
+            outer = candidate
+        end
+    end
+    assert(outer ~= nil, "the outer proto is missing")
+    for _, entry in ipairs(outer.debugLocals or {}) do
+        if entry.name == "a" then
+            assert(entry.endpc == #outer.code, "an argument range ended before its function did")
+        end
+    end
+end
+do
+    -- Statements on one line still release their locals before the next statement.
+    local proto = compileMain("local a = ... print(a) local b = ... print(b)", { debugLevel = 2 })
+    local registers = {}
+    for _, entry in ipairs(proto.debugLocals or {}) do
+        registers[entry.name] = entry.reg
+    end
+    assert(registers.a ~= nil and registers.a == registers.b, "same-line statements kept both locals in registers")
+end
 
 -- Iteration: pairs/ipairs take the fast prep forms only when the builtin is provably the default global.
 do

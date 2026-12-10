@@ -13,8 +13,8 @@ local function declare(state: any, localVariable: any)
     localVariable.block = state.block
 end
 
-local function recordUse(state: any, localVariable: any, expr: any)
-    localVariable.lastUsed = expr
+local function recordUse(state: any, localVariable: any)
+    localVariable.lastUseStatement = state.currentStatement
     if localVariable.functionDepth < state.functionDepth then
         localVariable.nonLexicalUse = true
     end
@@ -27,7 +27,9 @@ local function visitFunction(state: any, expr: any)
     state.loopDepth = 0
     state.block = expr.body
     for _, parameter in ipairs(expr.params) do
-        declare(state, parameter)
+        -- Arguments are never released early or debug-ranged like block locals, so they carry no block.
+        parameter.functionDepth = state.functionDepth
+        parameter.loopDepth = 0
     end
     for _, statement in ipairs(expr.body) do
         visitStat(state, statement)
@@ -73,7 +75,7 @@ local function visitExpr(state: any, expr: any)
             visitExpr(state, value)
         end
     elseif kind == "Local" then
-        recordUse(state, expr.localVar, expr)
+        recordUse(state, expr.localVar)
     elseif kind == "Global" then
         if expr.name == "getfenv" then
             state.getfenvUsed = true
@@ -87,7 +89,7 @@ local function assignTarget(state: any, target: any)
     if target.kind == "Local" then
         local localVariable = target.localVar
         localVariable.written = true
-        recordUse(state, localVariable, target)
+        recordUse(state, localVariable)
     elseif target.kind == "Global" then
         state.globals[target.name] = WRITTEN
     else
@@ -105,6 +107,9 @@ local function visitBlock(state: any, body: { any })
 end
 
 function visitStat(state: any, statement: any)
+    state.statementIndex += 1
+    statement.statementIndex = state.statementIndex
+    state.currentStatement = statement.statementIndex
     local kind = statement.kind
     if kind == "Local" then
         for index, localVariable in ipairs(statement.vars) do
@@ -181,6 +186,8 @@ function analysis.run(tree: any): { globals: { [string]: string }, getfenvUsed: 
         globals = { _G = MUTABLE },
         functionDepth = 0,
         loopDepth = 0,
+        statementIndex = 0,
+        currentStatement = 0,
         block = tree.body,
         getfenvUsed = false,
         setfenvUsed = false,

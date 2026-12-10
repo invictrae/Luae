@@ -463,8 +463,7 @@ local function localsRedundant(statement: any): boolean
     return true
 end
 
--- Local registers are released once their last lexical use is behind them, and reused closest to the top first.
--- shortcut: only lines are compared, so same-line locals are not released until their block ends.
+-- Local registers are released once the last statement that mentions them is behind, and reused closest to the top first.
 function Codegen:popStatLocals(block: any, statement: any, start: number)
     if self.optimizationLevel == 0 then
         return
@@ -475,8 +474,8 @@ function Codegen:popStatLocals(block: any, statement: any, start: number)
         if record.allocated and not record.reused and not record.captured then
             local localVariable = record.localVariable
             if localVariable.block == block and not localVariable.nonLexicalUse then
-                local lastUsed = localVariable.lastUsed
-                if lastUsed == nil or statement.line > lastUsed.line then
+                local lastUse = localVariable.lastUseStatement
+                if lastUse == nil or statement.statementIndex > lastUse then
                     if self:releaseLocal(record) then
                         insertFreeLocal(self.freeLocalRegs, record)
                         record.reused = true
@@ -525,10 +524,12 @@ function Codegen:popLocals(start: number)
     end
 end
 
-function Codegen:closeLocals(offset: number)
+-- Closes captured locals declared at or after start; a reused register can sit below the block's opening register.
+function Codegen:closeLocals(start: number)
     local first = nil
-    for _, record in ipairs(self.localStack) do
-        if record.allocated and record.captured and record.reg >= offset then
+    for index = start + 1, #self.localStack do
+        local record = self.localStack[index]
+        if record.allocated and record.captured then
             if first == nil or record.reg < first then
                 first = record.reg
             end
@@ -569,7 +570,7 @@ function Codegen:compileBlock(body: { any })
         self:popStatLocals(body, statement, localMark)
         self:compileStat(statement)
     end
-    self:closeLocals(mark)
+    self:closeLocals(localMark)
     self:popLocals(localMark)
     self.regTop = mark
 end
@@ -720,21 +721,22 @@ function Codegen:shouldShareClosure(node: any, seen: { any: boolean }?): boolean
         return false
     end
     seen[node] = true
+    local shareable = true
     for _, localVariable in ipairs(info.upvalues) do
         if localVariable.written then
-            return false
+            shareable = false
+            break
         end
         if localVariable.functionDepth ~= 0 or localVariable.loopDepth ~= 0 then
             local init = localVariable.init
             if init == nil or init.kind ~= "Function" then
                 return false
             end
-            if init ~= node and not self:shouldShareClosure(init, seen) then
-                return false
-            end
         end
     end
-    return true
+    -- Only the current chain is guarded, so two sibling upvalues may pass through the same closure.
+    seen[node] = nil
+    return shareable
 end
 
 function Codegen:compileExprFunction(node: any, target: number)
@@ -1813,8 +1815,8 @@ function Codegen:compileStat(node: any)
         end
     elseif kind == "While" then
         local loop = {
-            localOffset = self.regTop,
-            localOffsetContinue = self.regTop,
+            localOffset = #self.localStack,
+            localOffsetContinue = #self.localStack,
             breakJumps = {},
             continueJumps = {},
         }
@@ -1841,8 +1843,8 @@ function Codegen:compileStat(node: any)
     elseif kind == "Repeat" then
         self:validateContinueUntil(node)
         local loop = {
-            localOffset = self.regTop,
-            localOffsetContinue = self.regTop,
+            localOffset = #self.localStack,
+            localOffsetContinue = #self.localStack,
             breakJumps = {},
             continueJumps = {},
             isRepeat = true,
@@ -1858,12 +1860,12 @@ function Codegen:compileStat(node: any)
         local continueLabel = builder:emitLabel()
         local endJumps = {}
         self:compileConditionValue(node.condition, nil, endJumps, true)
-        self:closeLocals(mark)
+        self:closeLocals(localMark)
         local backLabel = builder:emitLabel()
         builder:emitAD(OP.JUMPBACK, 0, 0)
         local endLabel = builder:emitLabel()
         builder:patchJump(backLabel, loopLabel)
-        self:closeLocals(mark)
+        self:closeLocals(localMark)
         self.regTop = mark
         for _, jump in ipairs(endJumps) do
             builder:patchJump(jump, endLabel)
@@ -1878,8 +1880,8 @@ function Codegen:compileStat(node: any)
         self.loops[#self.loops] = nil
     elseif kind == "For" then
         local loop = {
-            localOffset = self.regTop,
-            localOffsetContinue = self.regTop,
+            localOffset = #self.localStack,
+            localOffsetContinue = #self.localStack,
             breakJumps = {},
             continueJumps = {},
         }
@@ -1919,8 +1921,8 @@ function Codegen:compileStat(node: any)
         self.loops[#self.loops] = nil
     elseif kind == "ForIn" then
         local loop = {
-            localOffset = self.regTop,
-            localOffsetContinue = self.regTop,
+            localOffset = #self.localStack,
+            localOffsetContinue = #self.localStack,
             breakJumps = {},
             continueJumps = {},
         }
@@ -1978,7 +1980,7 @@ function Codegen:compileStat(node: any)
     elseif kind == "Continue" then
         local loop = self.loops[#self.loops]
         if loop.isRepeat and loop.continueOffset == nil then
-            loop.localOffsetContinue = self.regTop
+            loop.localOffsetContinue = #self.localStack
             loop.continueOffset = true
         end
         self:closeLocals(loop.localOffsetContinue)
