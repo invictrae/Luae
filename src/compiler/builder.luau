@@ -137,6 +137,8 @@ local function writeProto(parts: { string }, proto: any)
             writeVarInt(parts, constant.id)
         elseif constant.tag == bytecode.CONSTANT_TAG.IMPORT then
             parts[#parts + 1] = string.pack("<I4", constant.value)
+        elseif constant.tag == bytecode.CONSTANT_TAG.CLOSURE then
+            writeVarInt(parts, constant.protoId)
         elseif constant.tag == bytecode.CONSTANT_TAG.TABLE then
             writeTableShape(parts, constant.tableShape, false)
         elseif constant.tag == bytecode.CONSTANT_TAG.TABLE_WITH_CONSTANTS then
@@ -430,6 +432,28 @@ function Builder:addConstantTable(shape: any): number
     self.current.constants[#self.current.constants + 1] = {
         tag = if shape.hasConstants then bytecode.CONSTANT_TAG.TABLE_WITH_CONSTANTS else bytecode.CONSTANT_TAG.TABLE,
         tableShape = shape,
+    }
+    return id
+end
+
+function Builder:addConstantClosure(protoId: number): number
+    if self.current == nil then
+        fail("addConstantClosure called with no open function", self:line())
+    end
+    checkInteger(protoId, "closure proto", 0, 2 ^ 31 - 1, self:line())
+    local key = "c\0" .. tostring(protoId)
+    local id = self.current.constantIds[key]
+    if id ~= nil then
+        return id
+    end
+    if #self.current.constants >= bytecode.MAX_CONSTANT then
+        fail("constant table exceeds 8388608 entries", self:line())
+    end
+    id = #self.current.constants
+    self.current.constantIds[key] = id
+    self.current.constants[#self.current.constants + 1] = {
+        tag = bytecode.CONSTANT_TAG.CLOSURE,
+        protoId = protoId,
     }
     return id
 end

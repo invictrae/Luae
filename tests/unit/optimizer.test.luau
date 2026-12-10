@@ -136,7 +136,7 @@ do
     assert(instruction ~= nil, "a constant second argument did not use FASTCALL2K")
     assert(instruction.aux ~= nil, "FASTCALL2K lost its constant")
 end
-assert(findOp("local a = 1\nreturn math.max(a, 2, 3)", "FASTCALL3") ~= nil, "three arguments did not use FASTCALL3")
+assert(findOp("local a = ...\nreturn math.max(a, 2, 3)", "FASTCALL3") ~= nil, "three arguments did not use FASTCALL3")
 do
     local instruction = findOp("return math.max(1, 2, 3, 4)", "FASTCALL")
     assert(instruction ~= nil, "four arguments did not use the generic FASTCALL")
