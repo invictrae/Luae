@@ -1455,6 +1455,10 @@ function stdlib.create(state: any): ({ [string]: any }, { { name: string, value:
         utf8 = utf8Library,
     }
 
+    -- The loop fast prep forms only skip the iterator call when these exact generators are in the register.
+    state.nextIterator = nextCallback
+    state.inextIterator = inextCallback
+
     return root, { { name = "", value = inextCallback } }
 end
 

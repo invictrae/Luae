@@ -791,6 +791,8 @@ local function createContext(vm: any, environment: any, chunkName: string): any
         fastcalls = vm.fastcalls,
         fastpcalls = vm.fastpcalls,
         tableIterator = vm.tableIterator,
+        nextIterator = vm.nextIterator,
+        inextIterator = vm.inextIterator,
         environment = environment,
         chunkName = chunkName,
         source = errors.shortSource(chunkName),
@@ -1228,14 +1230,15 @@ function runFrames(context: any): any
             prepareGenericLoop(context, registers, a)
             nextPc = pc + 1 + decodeD(word)
         elseif op == OP.FORGPREP_INEXT or op == OP.FORGPREP_NEXT then
-            -- The call left (builtin, state, index) in the three registers; the fast traversal only replaces it
-            -- when the environment is safe and the state/index pair still matches the builtin protocol.
+            -- The call left (generator, state, index) in the three registers; the fast traversal only replaces it
+            -- when the environment is safe, the generator is the real builtin and the state/index pair matches its protocol.
             local target = registers[a + 1]
-            local ready
+            local expected = if op == OP.FORGPREP_INEXT then context.inextIterator else context.nextIterator
+            local ready = rawequal(registers[a], expected) and type(target) == "table"
             if op == OP.FORGPREP_INEXT then
-                ready = type(target) == "table" and registers[a + 2] == 0
+                ready = ready and registers[a + 2] == 0
             else
-                ready = type(target) == "table" and registers[a + 2] == nil
+                ready = ready and registers[a + 2] == nil
             end
             if ready and environments.isSafe(frameEnvironment(context, frame)) then
                 registers[a] = context.tableIterator
