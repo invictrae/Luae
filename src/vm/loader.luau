@@ -521,6 +521,9 @@ local function parse(blob: string, root: any, environment: any): any
                     template[key] = 0
                     if withConstants then
                         local valueId = readI32("table value")
+                        if valueId >= sizeK then
+                            invalid("constant index out of range")
+                        end
                         if valueId >= 0 then
                             template[key] = constants[valueId + 1]
                         end

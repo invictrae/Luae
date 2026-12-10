@@ -201,6 +201,24 @@ do
     local functionId = builder:beginFunction(0, false)
     builder:setFunctionLine(1)
     builder:setDebugLine(1)
+    local keyId = builder:addConstantString("k")
+    local templateId = builder:addConstantTable({ keys = { keyId }, constants = { 99 }, hasConstants = true })
+    builder:emitAD(bytecode.OP.DUPTABLE, 0, templateId)
+    builder:emitABC(bytecode.OP.RETURN, 0, 1, 0)
+    builder:endFunction(1)
+    local blob = builder:finalize(functionId)
+
+    local state = Luae.createState(newAdapter())
+    local rejected, message = state:loadScript(blob)
+    assert(rejected == nil, "a template with an out-of-range value loaded")
+    assert(message == "luae: invalid module chunk: constant index out of range", tostring(message))
+end
+
+do
+    local builder = Builder.new()
+    local functionId = builder:beginFunction(0, false)
+    builder:setFunctionLine(1)
+    builder:setDebugLine(1)
     builder:emitABC(bytecode.OP.NEWTABLE, 0, 0, 0)
     builder:emitAux(4294967295)
     builder:emitABC(bytecode.OP.RETURN, 0, 1, 0)
