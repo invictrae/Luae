@@ -137,6 +137,9 @@ local function foldMath(method: string, args: { any }): any?
         return nil
     end
     if count == 1 then
+        if method == "max" or method == "min" then
+            return cnum(first)
+        end
         if method == "abs" then
             return cnum(math.abs(first))
         elseif method == "acos" then
@@ -205,7 +208,7 @@ local function foldMath(method: string, args: { any }): any?
         local second = numberConstant(args[2])
         if second ~= nil then
             if second == 2 then
-                return cnum(math.log(first) / math.log(2))
+                return cnum(math.log(first, 2))
             elseif second == 10 then
                 return cnum(math.log10(first))
             end

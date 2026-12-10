@@ -911,6 +911,25 @@ do
     assert(assert(run(source, O2))[1] == 321, "a negative-step loop changed its values")
 end
 
+-- A function without a terminating return stays multret, so a tail call to it does not become one nil.
+do
+    local source = [[
+local function empty() end
+local function tail() return empty() end
+return select("#", tail())
+]]
+    assert(assert(run(source, { optimizationLevel = 1 }))[1] == 0, "O1 changed the empty return count")
+    assert(assert(run(source, O2))[1] == 0, "O2 turned an empty return into one value")
+end
+do
+    local source = "return math.log(9.9, 2)"
+    local one = assert(run(source, { optimizationLevel = 1 }))
+    local two = assert(run(source, O2))
+    assert(one[1] == two[1], "the base-two log fold differs from the runtime")
+end
+assert(countMainAt("return math.max(5)", "FASTCALL1", 2) == 0, "single-argument max did not fold")
+assert(countMainAt("return math.min(5)", "FASTCALL1", 2) == 0, "single-argument min did not fold")
+
 -- The O2 lane keeps O1 values and first error lines for the same source, and compiles twice to the same bytes.
 do
     local source = [[

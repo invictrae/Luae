@@ -113,6 +113,31 @@ function registry.fastcallId(owner: string?, method: string): number?
     return IDS[key]
 end
 
+-- One means a fixed single result; zero and negative mean the call may return none or many.
+local RESULTS = {
+    assert = -1,
+    ["math.frexp"] = 2,
+    ["math.modf"] = 2,
+    select = -1,
+    ["string.byte"] = -1,
+    ["table.insert"] = 0,
+    ["table.unpack"] = -1,
+    unpack = -1,
+    ["buffer.writeu8"] = 0,
+    ["buffer.writei8"] = 0,
+    ["buffer.writeu16"] = 0,
+    ["buffer.writei16"] = 0,
+    ["buffer.writeu32"] = 0,
+    ["buffer.writei32"] = 0,
+    ["buffer.writef32"] = 0,
+    ["buffer.writef64"] = 0,
+}
+
+function registry.resultCount(owner: string?, method: string): number
+    local key = if owner == nil then method else owner .. "." .. method
+    return RESULTS[key] or 1
+end
+
 local entries = {}
 for key, id in pairs(IDS) do
     local owner, method = key:match("^(.*)%.(.+)$")

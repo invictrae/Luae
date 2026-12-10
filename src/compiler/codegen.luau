@@ -977,6 +977,10 @@ function Codegen:isExprMultRet(node: any): boolean
     if self.constants[node] ~= nil then
         return false
     end
+    if self.optimizationLevel >= 2 and self:isBuiltinCall(node) then
+        local owner, method = self:resolveGlobalName(node.callee)
+        return registry.resultCount(owner, method) ~= 1
+    end
     local func = self:resolveFunctionExpr(node.callee)
     local info = if func ~= nil then self.functionInfo[func] else nil
     if info ~= nil and info.returnsOne then
@@ -996,9 +1000,8 @@ function Codegen:analyzeReturns(func: any): any
                     local value = unwrapGroup(values[1])
                     if value.kind == "Local" then
                         local localVariable = value.localVar
-                        local returnKind = if localVariable.functionDepth ~= func.functionDepth
-                            then "Expression"
-                            else "Local"
+                        local ownDepth = (func.functionDepth or 0) + 1
+                        local returnKind = if localVariable.functionDepth == ownDepth then "Local" else "Expression"
                         local returnLocal = localVariable
                         if returnKind == "Local" then
                             for _, parameter in ipairs(func.params) do
@@ -2557,11 +2560,13 @@ function Codegen:compileFunction(node: any)
         info.costModel = costmodel.modelCost(node.body, node.params, self.constants, function(call: any): boolean
             return self:isBuiltinCall(call)
         end)
-        local returns = self:analyzeReturns(node)
-        info.returnsOne = returns.returnsOne
-        info.returnKind = returns.returnKind
-        info.returnLocal = returns.returnLocal
-        info.returnLocalCaptured = returns.returnLocalCaptured
+        if costmodel.alwaysTerminates(self.constants, { kind = "Do", body = node.body }) then
+            local returns = self:analyzeReturns(node)
+            info.returnsOne = returns.returnsOne
+            info.returnKind = returns.returnKind
+            info.returnLocal = returns.returnLocal
+            info.returnLocalCaptured = returns.returnLocalCaptured
+        end
     end
     self.functionInfo[node] = info
 end
