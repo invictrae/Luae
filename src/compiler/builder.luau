@@ -105,6 +105,16 @@ local function writeLineInfo(parts: { string }, lines: { number }, sizeCode: num
     end
 end
 
+local function writeTableShape(parts: { string }, shape: any, hasConstants: boolean)
+    writeVarInt(parts, #shape.keys)
+    for index, key in ipairs(shape.keys) do
+        writeVarInt(parts, key)
+        if hasConstants then
+            parts[#parts + 1] = string.pack("<i4", shape.constants[index])
+        end
+    end
+end
+
 local function writeProto(parts: { string }, proto: any)
     writeByte(parts, proto.maxstack)
     writeByte(parts, proto.numparams)
@@ -125,6 +135,10 @@ local function writeProto(parts: { string }, proto: any)
             writeVarInt(parts, constant.id)
         elseif constant.tag == bytecode.CONSTANT_TAG.IMPORT then
             parts[#parts + 1] = string.pack("<I4", constant.value)
+        elseif constant.tag == bytecode.CONSTANT_TAG.TABLE then
+            writeTableShape(parts, constant.tableShape, false)
+        elseif constant.tag == bytecode.CONSTANT_TAG.TABLE_WITH_CONSTANTS then
+            writeTableShape(parts, constant.tableShape, true)
         end
     end
     writeVarInt(parts, #proto.children)
@@ -342,6 +356,37 @@ function Builder:addImport(iid: number): number
     self.current.constants[#self.current.constants + 1] = {
         tag = bytecode.CONSTANT_TAG.IMPORT,
         value = iid,
+    }
+    return id
+end
+
+function Builder:addConstantTable(shape: any): number
+    if self.current == nil then
+        fail("addConstantTable called with no open function", self:line())
+    end
+    -- The dedupe key is the serialized shape: keys first, then each constant id when the shape has any.
+    local key = { "t\0" }
+    for index, value in ipairs(shape.keys) do
+        key[#key + 1] = tostring(value)
+        key[#key + 1] = ","
+        if shape.hasConstants then
+            key[#key + 1] = tostring(shape.constants[index])
+            key[#key + 1] = ","
+        end
+    end
+    local dedupeKey = table.concat(key)
+    local id = self.current.constantIds[dedupeKey]
+    if id ~= nil then
+        return id
+    end
+    if #self.current.constants >= bytecode.MAX_CONSTANT then
+        fail("constant table exceeds 8388608 entries", self:line())
+    end
+    id = #self.current.constants
+    self.current.constantIds[dedupeKey] = id
+    self.current.constants[#self.current.constants + 1] = {
+        tag = if shape.hasConstants then bytecode.CONSTANT_TAG.TABLE_WITH_CONSTANTS else bytecode.CONSTANT_TAG.TABLE,
+        tableShape = shape,
     }
     return id
 end
