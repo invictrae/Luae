@@ -45,10 +45,6 @@ local function add(left: any, right: any): any
     return { model = addModels(left.model, right.model), constant = table.create(LANES, 0) }
 end
 
-local function addInto(left: any, right: any): any
-    return add(left, right)
-end
-
 local function multiply(cost: any, factor: number): any
     local result = table.create(LANES)
     local multiplier = math.min(factor, SATURATED)
@@ -177,31 +173,31 @@ local function modelExpr(context: any, node: any): any
         local short = builtin and #node.args <= 3
         local cost = newCost(if builtin then 2 else 3)
         if not builtin then
-            cost = addInto(cost, modelExpr(context, node.callee))
+            cost = add(cost, modelExpr(context, node.callee))
         end
         for _, argument in ipairs(node.args) do
             local argumentCost = modelExpr(context, argument)
             if noModel(argumentCost.model) and not short then
-                cost = addInto(cost, newCost(1))
+                cost = add(cost, newCost(1))
             else
-                cost = addInto(cost, argumentCost)
+                cost = add(cost, argumentCost)
             end
         end
         return cost
     elseif kind == "IndexName" then
-        return addInto(modelExpr(context, node.base), newCost(1))
+        return add(modelExpr(context, node.base), newCost(1))
     elseif kind == "Index" then
-        return addInto(addInto(modelExpr(context, node.base), modelExpr(context, node.key)), newCost(1))
+        return add(add(modelExpr(context, node.base), modelExpr(context, node.key)), newCost(1))
     elseif kind == "Function" then
         return newCost(10)
     elseif kind == "Table" then
         local cost = newCost(10)
         for _, item in ipairs(node.items) do
             if item.key ~= nil then
-                cost = addInto(cost, modelExpr(context, item.key))
+                cost = add(cost, modelExpr(context, item.key))
             end
-            cost = addInto(cost, modelExpr(context, item.value))
-            cost = addInto(cost, newCost(1))
+            cost = add(cost, modelExpr(context, item.value))
+            cost = add(cost, newCost(1))
         end
         return cost
     elseif kind == "Unary" then
@@ -210,13 +206,13 @@ local function modelExpr(context: any, node: any): any
         return fold(modelExpr(context, node.left), modelExpr(context, node.right))
     elseif kind == "IfElse" then
         local condition = modelExpr(context, node.condition)
-        local cost = addInto(condition, modelExpr(context, node.thenExpr))
-        cost = addInto(cost, modelExpr(context, node.elseExpr))
-        return addInto(cost, newCost(2))
+        local cost = add(condition, modelExpr(context, node.thenExpr))
+        cost = add(cost, modelExpr(context, node.elseExpr))
+        return add(cost, newCost(2))
     elseif kind == "InterpString" then
         local cost = newCost(3)
         for _, expression in ipairs(node.expressions) do
-            cost = addInto(cost, modelExpr(context, expression))
+            cost = add(cost, modelExpr(context, expression))
         end
         return cost
     end
@@ -227,7 +223,7 @@ local function loop(context: any, body: { any }, iterationCost: any, factor: num
     local before = context.result
     context.result = newCost(0)
     visitBlock(context, body)
-    context.result = add(before, multiply(addInto(context.result, iterationCost), factor))
+    context.result = add(before, multiply(add(context.result, iterationCost), factor))
 end
 
 local function assignMask(context: any, node: any)
@@ -256,10 +252,10 @@ visitStat = function(context: any, statement: any)
         for index = 1, count do
             local cost = newCost(0)
             if index <= #statement.vars then
-                cost = addInto(cost, modelExpr(context, statement.vars[index]))
+                cost = add(cost, modelExpr(context, statement.vars[index]))
             end
             if index <= #statement.values then
-                cost = addInto(cost, modelExpr(context, statement.values[index]))
+                cost = add(cost, modelExpr(context, statement.values[index]))
             end
             if noModel(cost.model) then
                 cost = newCost(1)
