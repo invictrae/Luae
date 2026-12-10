@@ -496,4 +496,181 @@ do
     assert(results[1] == true and results[2] == 7, "a capability did not shadow the root")
 end
 
+-- Locals: constant locals are redundant, live ones reuse registers, and debug ranges stay valid.
+local function compileMain(source: string, options: any?): any
+    local blob = assert(Luae.compile(source, options), "compilation failed")
+    local module = assert(loader.load(blob, {}))
+    return module.protos[module.main + 1]
+end
+
+local function mainOp(source: string, name: string): any?
+    for _, instruction in ipairs(instructions(compileMain(source))) do
+        if instruction.name == name then
+            return instruction
+        end
+    end
+    return nil
+end
+
+do
+    local proto = compileMain("local x = 1\nreturn x", { debugLevel = 2 })
+    assert(#(proto.debugLocals or {}) == 0, "a redundant local kept its debug entry")
+    local baseline = compileMain("local x = 1\nreturn x", { debugLevel = 2, optimizationLevel = 0 })
+    assert(#(baseline.debugLocals or {}) == 1, "O0 dropped a local")
+end
+do
+    local proto = compileMain("local a = ...\nlocal b = a\nreturn b", { debugLevel = 2 })
+    local registers = {}
+    for _, entry in ipairs(proto.debugLocals or {}) do
+        registers[entry.name] = entry.reg
+    end
+    assert(registers.a ~= nil and registers.a == registers.b, "a 1-1 local declaration did not reuse its register")
+    for _, entry in ipairs(proto.debugLocals or {}) do
+        assert(entry.startpc <= entry.endpc and entry.endpc <= #proto.code, "a reused local range is out of bounds")
+    end
+end
+do
+    -- Each local dies before the next declaration, so 300 of them fit in a handful of registers.
+    local lines = { "local total = 0" }
+    for index = 1, 300 do
+        lines[#lines + 1] = "local a" .. index .. " = ..."
+        lines[#lines + 1] = "total += a" .. index .. " or " .. index
+    end
+    lines[#lines + 1] = "return total"
+    local source = table.concat(lines, "\n")
+    local proto = compileMain(source)
+    assert(proto.maxStack <= 8, "sequential locals kept their registers")
+    assert(assert(run(source, { optimizationLevel = 1 }))[1] == 45150, "reused registers changed a value")
+end
+do
+    -- Extra initializers are side effects, so the declaration may not be dropped.
+    local results = assert(
+        run("local calls = 0\nlocal function bump() calls += 1 return 2 end\nlocal a = 1, bump()\nreturn a, calls")
+    )
+    assert(results[1] == 1 and results[2] == 1, "a redundant-local check dropped an initializer")
+    assert(assert(run("local x = 1\nx = 2\nreturn x"))[1] == 2, "a written local was eliminated")
+end
+
+-- Closures: identical immutable closures share, capture order stays first-use order, and looping captures stay distinct.
+do
+    local source = "local function make()\nreturn function() return 1 end\nend\nreturn make() == make()"
+    assert(assert(run(source, { optimizationLevel = 0 }))[1] == false, "O0 shared closures")
+    assert(assert(run(source, { optimizationLevel = 1 }))[1] == true, "identical closures were not shared")
+    assert(mainOp(source, "DUPCLOSURE") ~= nil, "a shareable closure did not use DUPCLOSURE")
+end
+do
+    local source = [[
+local t = setmetatable({}, {})
+local function make() return function() return t end end
+local first, second = make(), make()
+return first == second, first() == t
+]]
+    local zero = assert(run(source, { optimizationLevel = 0 }))
+    local one = assert(run(source, { optimizationLevel = 1 }))
+    assert(zero[1] == false and one[1] == true, "an immutable table capture did not share")
+    assert(one[2] == true, "the shared closure lost its captured value")
+end
+do
+    local source =
+        "local s = setfenv\nlocal function make() return function() return 1 end end\nreturn make() == make()"
+    assert(assert(run(source, { optimizationLevel = 1 }))[1] == false, "setfenv did not disable closure sharing")
+end
+do
+    local source = [[
+local fs = {}
+for i = 1, 3 do fs[i] = function() return i end end
+return fs[1] == fs[2], fs[1](), fs[2](), fs[3]()
+]]
+    local zero = assert(run(source, { optimizationLevel = 0 }))
+    local one = assert(run(source, { optimizationLevel = 1 }))
+    for index = 1, 4 do
+        assert(zero[index] == one[index], "a loop capture differs at index " .. index)
+    end
+    assert(one[1] == false and one[2] == 1 and one[3] == 2 and one[4] == 3, "a per-iteration capture was wrong")
+end
+do
+    -- The recursive local function captures itself by value, so its target must hold the closure before the capture.
+    local source = "local function fact(n)\nif n <= 1 then return 1 end\nreturn n * fact(n - 1)\nend\nreturn fact(5)"
+    assert(assert(run(source, { optimizationLevel = 0 }))[1] == 120, "recursion failed at O0")
+    assert(assert(run(source, { optimizationLevel = 1 }))[1] == 120, "recursion failed at O1")
+end
+
+-- Iteration: pairs/ipairs take the fast prep forms only when the builtin is provably the default global.
+do
+    local prep = mainOp("local t = {}\nfor i, v in ipairs(t) do end", "FORGPREP_INEXT")
+    assert(prep ~= nil, "ipairs did not use FORGPREP_INEXT")
+    local loop = mainOp("local t = {}\nfor i, v in ipairs(t) do end", "FORGLOOP")
+    assert(loop ~= nil and loop.aux >= 2 ^ 31, "the ipairs loop lost its aux flag")
+end
+assert(mainOp("local t = {}\nfor k, v in pairs(t) do end", "FORGPREP_NEXT") ~= nil, "pairs did not use FORGPREP_NEXT")
+assert(
+    mainOp("local t = {}\nfor k in pairs(t) do end", "FORGPREP_NEXT") ~= nil,
+    "a one-variable pairs loop used no fast prep"
+)
+assert(
+    mainOp("local t = {}\nfor k, v, z in pairs(t) do end", "FORGPREP") ~= nil,
+    "a three-variable loop used a fast prep"
+)
+assert(
+    mainOp("local ipairs = function(t) return next, t end\nlocal t = {}\nfor i, v in ipairs(t) do end", "FORGPREP")
+        ~= nil,
+    "a shadowed ipairs used a fast prep"
+)
+assert(
+    mainOp("pairs = nil\nlocal t = {}\nfor k in pairs(t) do end", "FORGPREP") ~= nil,
+    "a written pairs used a fast prep"
+)
+assert(mainOp("local t = {}\nfor k, v in next, t do end", "FORGPREP_NEXT") ~= nil, "the next form used no fast prep")
+assert(
+    mainOp("local j = getfenv\nlocal t = {}\nfor k, v in next, t do end", "FORGPREP") ~= nil,
+    "getfenv did not disable the next form"
+)
+do
+    local source = [[
+local t = { a = 1, b = 2, c = 3 }
+for k in pairs(t) do t[k] = nil end
+local cleared = next(t) == nil
+local u = { 10, 20, 30 }
+local seen = {}
+for i, v in ipairs(u) do
+    seen[#seen + 1] = i .. ":" .. v
+    if i == 1 then u[2] = 99 end
+end
+return cleared, table.concat(seen, ",")
+]]
+    local zero = assert(run(source, { optimizationLevel = 0 }))
+    local one = assert(run(source, { optimizationLevel = 1 }))
+    assert(zero[1] == true and one[1] == true, "clearing entries during pairs failed")
+    assert(zero[2] == one[2], "iteration differs: " .. tostring(zero[2]) .. " vs " .. tostring(one[2]))
+end
+
+-- Local and closure rewrites leave tracebacks on the same lines.
+do
+    local source = [[
+local function level3() error("boom") end
+local function level2() level3() end
+local function level1() level2() end
+local ok, trace = xpcall(level1, function(value) return debug.traceback(tostring(value), 2) end)
+return tostring(ok), trace
+]]
+    local zero = assert(run(source, { optimizationLevel = 0 }))
+    local one = assert(run(source, { optimizationLevel = 1 }))
+    assert(zero[1] == "false", "the traceback script succeeded")
+    assert(zero[2] == one[2], "tracebacks differ:\n" .. tostring(zero[2]) .. "\n" .. tostring(one[2]))
+end
+
+-- The locals, closures and loops in this ticket still compile twice to the same bytes.
+do
+    local source = [[
+local t = { 1, 2, 3 }
+local total = 0
+for i, v in ipairs(t) do total += v + i end
+for k in pairs(t) do total += 0 end
+local function make(value) return function() return value end end
+local f = make(total)
+return f(), make(2)(), total
+]]
+    assert(Luae.compile(source) == Luae.compile(source), "two O1 compilations differ")
+end
+
 print("optimizer: ok")
