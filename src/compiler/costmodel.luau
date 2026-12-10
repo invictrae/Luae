@@ -49,11 +49,11 @@ local function addInto(left: any, right: any): any
     return add(left, right)
 end
 
-local function multiply(model: { number }, factor: number): any
+local function multiply(cost: any, factor: number): any
     local result = table.create(LANES)
     local multiplier = math.min(factor, SATURATED)
     for lane = 1, LANES do
-        result[lane] = math.min(SATURATED, model[lane] * multiplier)
+        result[lane] = math.min(SATURATED, cost.model[lane] * multiplier)
     end
     return { model = result, constant = table.create(LANES, 0) }
 end

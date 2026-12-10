@@ -2,6 +2,7 @@ local Builder = require("./builder")
 local analysis = require("./analysis")
 local bytecode = require("../bytecode")
 local constants = require("./constants")
+local costmodel = require("./costmodel")
 local registry = require("../stdlib/registry")
 local shapes = require("./shapes")
 
@@ -367,6 +368,7 @@ function Codegen.new(options: { debugLevel: number, optimizationLevel: number? }
         upvalues = {},
         upvalueList = {},
         functionInfo = {},
+        inlineFrames = {},
     }, Codegen)
 end
 
@@ -1072,9 +1074,214 @@ function Codegen:emitFastcall(fast: any, direct: { number }, argBase: number)
     end
 end
 
+function Codegen:costModelInlinedCall(node: any, func: any): { number }
+    local overrides = {}
+    local args = node.args
+    for index, param in ipairs(func.params) do
+        local argument = args[index]
+        if index + 1 == #args and #func.params > #args and argument ~= nil and self:isExprMultRet(argument) then
+            break
+        end
+        if not param.written then
+            if argument == nil then
+                overrides[param] = { kind = "nil" }
+            else
+                local constant = self.constants[argument]
+                if constant ~= nil and constant.kind ~= "table" then
+                    overrides[param] = constant
+                end
+            end
+        end
+    end
+    local region = constants.region(self.constantState, overrides)
+    constants.analyzeBody(region, func.body)
+    local model = costmodel.modelCost(func.body, func.params, region.values, function(call: any): boolean
+        return self:isBuiltinCall(call)
+    end)
+    constants.closeRegion(region)
+    return model
+end
+
+function Codegen:tryCompileInlinedCall(node: any, func: any, info: any, target: number, targetCount: number): boolean
+    if self.regTop > 128 or info.stackSize > 32 then
+        return false
+    end
+    if #self.inlineFrames >= 5 then
+        return false
+    end
+    for _, frame in ipairs(self.inlineFrames) do
+        if frame.func == func then
+            return false
+        end
+    end
+
+    local params = func.params
+    local args = node.args
+    local varc = {}
+    local hasConstant = false
+    for index = 1, math.min(#params, #args, 8) do
+        local constant = self.constants[args[index]]
+        if constant ~= nil and constant.kind ~= "table" then
+            varc[index] = true
+            hasConstant = true
+        end
+    end
+    local last = args[#args]
+    if #args ~= 0 and not self:isExprMultRet(last) then
+        for index = #args + 1, math.min(#params, 8) do
+            varc[index] = true
+            hasConstant = true
+        end
+    end
+
+    local model = info.costModel
+    if hasConstant then
+        model = self:costModelInlinedCall(node, func)
+    end
+    local inlinedCost = costmodel.computeCost(model, varc, math.min(#params, 8))
+    local baselineCost = costmodel.computeCost(info.costModel, nil, 0) + 3
+    local profit = if inlinedCost == 0 then 300 else math.min(300, math.floor(100 * baselineCost / inlinedCost))
+    local threshold = math.floor(25 * profit / 100)
+    local isIife = unwrapGroup(node.callee).kind == "Function"
+    if inlinedCost > threshold and not isIife then
+        return false
+    end
+    self:compileInlinedCall(node, func, target, targetCount)
+    return true
+end
+
+function Codegen:compileInlinedCall(node: any, func: any, target: number, targetCount: number)
+    local originalTarget = target
+    local freshTarget = false
+    for index = 0, targetCount - 1 do
+        if self:isRegCaptured(target + index) then
+            freshTarget = true
+            break
+        end
+    end
+    if freshTarget then
+        target = self:alloc(targetCount)
+    end
+
+    local mark = self.regTop
+    local oldLocals = #self.localStack
+    local params = func.params
+    local args = node.args
+    local argInfos = {}
+    local overrides = {}
+    local index = 1
+    while index <= #params do
+        local param = params[index]
+        local argument = args[index]
+        if argument ~= nil and index == #args and #params > #args and self:isExprMultRet(argument) then
+            local tail = #params - #args + 1
+            local reg = self:alloc(tail)
+            self:compileExprN(argument, reg, tail)
+            self.regTop = reg + tail
+            for offset = 0, tail - 1 do
+                argInfos[#argInfos + 1] = { localVariable = params[index + offset], reg = reg + offset }
+            end
+            index = #params
+        elseif argument == nil then
+            if param.written then
+                local reg = self:alloc(1)
+                self.builder:emitABC(OP.LOADNIL, reg, 0, 0)
+                argInfos[#argInfos + 1] = { localVariable = param, reg = reg }
+            else
+                overrides[param] = { kind = "nil" }
+            end
+        elseif param.written then
+            local reg = self:alloc(1)
+            self:compileExpr(argument, reg)
+            argInfos[#argInfos + 1] = { localVariable = param, reg = reg }
+        else
+            local constant = self.constants[argument]
+            if constant ~= nil and constant.kind ~= "table" then
+                overrides[param] = constant
+            else
+                local reused = nil
+                if argument.kind == "Local" and not argument.localVar.written then
+                    reused = self.variables[argument.localVar]
+                end
+                if reused ~= nil then
+                    argInfos[#argInfos + 1] = { localVariable = param, reg = reused }
+                else
+                    local reg = self:alloc(1)
+                    self:compileExpr(argument, reg)
+                    argInfos[#argInfos + 1] = { localVariable = param, reg = reg }
+                end
+            end
+        end
+        index += 1
+    end
+    for extra = #params + 1, #args do
+        self:compileSideEffect(args[extra])
+    end
+
+    local savedConstants = self.constants
+    local region = constants.region(self.constantState, overrides)
+    constants.analyzeBody(region, func.body)
+    self.constants = region.values
+    for _, argInfo in ipairs(argInfos) do
+        self:bindLocal(argInfo.localVariable, argInfo.reg)
+    end
+
+    local frame = {
+        func = func,
+        localOffset = oldLocals,
+        target = target,
+        targetCount = targetCount,
+        returnJumps = {},
+    }
+    self.inlineFrames[#self.inlineFrames + 1] = frame
+
+    local terminatesEarly = false
+    for _, statement in ipairs(func.body) do
+        self:popStatLocals(func.body, statement, oldLocals)
+        self:compileStat(statement)
+        if costmodel.alwaysTerminates(region.values, statement) then
+            terminatesEarly = true
+            break
+        end
+    end
+
+    if not terminatesEarly then
+        for offset = 0, targetCount - 1 do
+            self.builder:emitABC(OP.LOADNIL, target + offset, 0, 0)
+        end
+        self:closeLocals(oldLocals)
+    end
+
+    self:popLocals(oldLocals)
+    local returnLabel = self.builder:emitLabel()
+    for _, jump in ipairs(frame.returnJumps) do
+        self.builder:patchJump(jump, returnLabel)
+    end
+    self.inlineFrames[#self.inlineFrames] = nil
+
+    self.constants = savedConstants
+    constants.closeRegion(region)
+    self.regTop = mark
+    if freshTarget then
+        for offset = 0, targetCount - 1 do
+            self.builder:emitABC(OP.MOVE, originalTarget + offset, target + offset, 0)
+        end
+    end
+end
+
 function Codegen:compileCall(node: any, target: number, count: number, multret: boolean)
+    if self.constants[node] ~= nil then
+        return
+    end
     local mark = self.regTop
     local methodCall = node.selfCall == true
+    if self.optimizationLevel >= 2 and not multret and not methodCall then
+        local func = self:resolveFunctionExpr(node.callee)
+        local info = if func ~= nil then self.functionInfo[func] else nil
+        if info ~= nil and info.canInline and self:tryCompileInlinedCall(node, func, info, target, count) then
+            return
+        end
+    end
     local fast = nil
     if not methodCall then
         fast = self:planFastcall(node, count, multret) or self:planFastPcall(node)
@@ -1556,6 +1763,11 @@ function Codegen:compileExprN(node: any, target: number, count: number): boolean
     end
     if count == 0 then
         if node.kind == "Call" then
+            if self.optimizationLevel >= 2 and not self:isExprMultRet(node) then
+                self:compileCall(node, target, 1, false)
+                self.regTop = mark
+                return false
+            end
             self.regTop = target
             self:compileCall(node, target, 0, true)
             multret = true
@@ -1711,6 +1923,71 @@ function Codegen:validateContinueUntil(node: any)
             ),
         }, 0)
     end
+end
+
+function Codegen:tryCompileUnrolledFor(node: any): boolean
+    if self.optimizationLevel < 2 then
+        return false
+    end
+    local from = self:constantNumber(node.from)
+    local to = self:constantNumber(node.to)
+    local step = if node.step ~= nil then self:constantNumber(node.step) else 1
+    if from == nil or to == nil or step == nil then
+        return false
+    end
+    local tripCount = costmodel.getTripCount(from, to, step)
+    if tripCount < 0 then
+        return false
+    end
+    if tripCount == 0 then
+        return true
+    end
+    if tripCount > 25 or node.var.written then
+        return false
+    end
+    local model = costmodel.modelCost(node.body, { node.var }, self.constants, function(call: any): boolean
+        return self:isBuiltinCall(call)
+    end)
+    local unrolledCost = costmodel.computeCost(model, { true }, 1) * tripCount
+    local baselineCost = (costmodel.computeCost(model, nil, 0) + 1) * tripCount
+    local profit = if unrolledCost == 0 then 300 else math.min(300, math.floor(100 * baselineCost / unrolledCost))
+    local threshold = math.floor(25 * profit / 100)
+    if unrolledCost > threshold then
+        return false
+    end
+    self:compileUnrolledFor(node, tripCount, from, step)
+    return true
+end
+
+function Codegen:compileUnrolledFor(node: any, tripCount: number, from: number, step: number)
+    local oldLocals = #self.localStack
+    local loop = {
+        localOffset = oldLocals,
+        localOffsetContinue = oldLocals,
+        breakJumps = {},
+        continueJumps = {},
+    }
+    self.loops[#self.loops + 1] = loop
+    local savedConstants = self.constants
+    for iteration = 0, tripCount - 1 do
+        local value = if iteration == 0 then from else from + iteration * step
+        local region = constants.region(self.constantState, { [node.var] = { kind = "number", value = value } })
+        constants.analyzeBody(region, node.body)
+        self.constants = region.values
+        self:compileBlock(node.body)
+        local continueLabel = self.builder:emitLabel()
+        for _, jump in ipairs(loop.continueJumps) do
+            self.builder:patchJump(jump, continueLabel)
+        end
+        loop.continueJumps = {}
+        self.constants = savedConstants
+        constants.closeRegion(region)
+    end
+    local endLabel = self.builder:emitLabel()
+    for _, jump in ipairs(loop.breakJumps) do
+        self.builder:patchJump(jump, endLabel)
+    end
+    self.loops[#self.loops] = nil
 end
 
 function Codegen:compileStat(node: any)
@@ -1890,6 +2167,9 @@ function Codegen:compileStat(node: any)
         self:popLocals(localMark)
         self.loops[#self.loops] = nil
     elseif kind == "For" then
+        if self:tryCompileUnrolledFor(node) then
+            return
+        end
         local loop = {
             localOffset = #self.localStack,
             localOffsetContinue = #self.localStack,
@@ -2001,6 +2281,16 @@ function Codegen:compileStat(node: any)
     elseif kind == "Return" then
         local values = node.values or {}
         local mark = self.regTop
+        local frame = self.inlineFrames[#self.inlineFrames]
+        if frame ~= nil then
+            self:compileExprList(frame.target, frame.targetCount, values)
+            self:closeLocals(frame.localOffset)
+            local label = builder:emitLabel()
+            builder:emitAD(OP.JUMP, 0, 0)
+            frame.returnJumps[#frame.returnJumps + 1] = label
+            self.regTop = mark
+            return
+        end
         if #values == 0 then
             self:closeLocals(0)
             builder:emitABC(OP.RETURN, 0, 1, 0)
@@ -2034,6 +2324,7 @@ function Codegen:saveState(): any
         loops = self.loops,
         upvalues = self.upvalues,
         upvalueList = self.upvalueList,
+        inlineFrames = self.inlineFrames,
     }
 end
 
@@ -2050,6 +2341,7 @@ function Codegen:restoreState(state: any)
     self.loops = state.loops
     self.upvalues = state.upvalues
     self.upvalueList = state.upvalueList
+    self.inlineFrames = state.inlineFrames
 end
 
 function Codegen:resetFunctionState()
@@ -2064,6 +2356,7 @@ function Codegen:resetFunctionState()
     self.loops = {}
     self.upvalues = {}
     self.upvalueList = {}
+    self.inlineFrames = {}
 end
 
 function Codegen:compileFunction(node: any)
@@ -2098,12 +2391,31 @@ function Codegen:compileFunction(node: any)
             self.builder:addDebugUpvalue(localVariable.name)
         end
     end
-    self.builder:endFunction(math.max(self.maxRegTop, 1), #upvalues)
+    local stackSize = math.max(self.maxRegTop, 1)
+    self.builder:endFunction(stackSize, #upvalues)
     self:restoreState(saved)
-    self.functionInfo[node] = {
+    local canInline = self.optimizationLevel >= 2
+        and not node.vararg
+        and not node.method
+        and not self.getfenvUsed
+        and not self.setfenvUsed
+    local info = {
         protoId = protoId,
         upvalues = upvalues,
+        stackSize = stackSize,
+        canInline = canInline,
     }
+    if canInline then
+        info.costModel = costmodel.modelCost(node.body, node.params, self.constants, function(call: any): boolean
+            return self:isBuiltinCall(call)
+        end)
+        local returns = self:analyzeReturns(node)
+        info.returnsOne = returns.returnsOne
+        info.returnKind = returns.returnKind
+        info.returnLocal = returns.returnLocal
+        info.returnLocalCaptured = returns.returnLocalCaptured
+    end
+    self.functionInfo[node] = info
 end
 
 function Codegen:compileChunk(tree: any): string
