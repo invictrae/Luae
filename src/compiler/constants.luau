@@ -1,4 +1,5 @@
--- Fold literals, locals and unescaped local tables into constants for O1; nothing an environment can change folds.
+-- Fold literals, locals and unescaped local tables into constants; O2 adds builtin calls and math constants.
+local builtinfold = require("./builtinfold")
 local constants = {}
 
 local STRING_LIMIT = 4096
@@ -128,9 +129,59 @@ local function recordValue(state: any, localVariable: any, constant: any)
             state.tableLocals[localVariable] = constant
         end
     else
+        if state.changes ~= nil then
+            state.changes[#state.changes + 1] = { localVariable = localVariable, value = localVariable.constantValue }
+        end
         localVariable.constantValue = constant
         state.locals[localVariable] = constant
     end
+end
+
+local function unwrapGroup(expression: any): any
+    while expression.kind == "Group" do
+        expression = expression.expr
+    end
+    return expression
+end
+
+local function resolveGlobal(state: any, expression: any): (string?, string?)
+    expression = unwrapGroup(expression)
+    if expression.kind == "Local" then
+        local localVariable = expression.localVar
+        if localVariable.written or localVariable.init == nil then
+            return nil, nil
+        end
+        return resolveGlobal(state, localVariable.init)
+    elseif expression.kind == "Global" then
+        if state.globals[expression.name] ~= nil then
+            return nil, nil
+        end
+        return nil, expression.name
+    elseif expression.kind == "IndexName" then
+        local base = unwrapGroup(expression.base)
+        local owner: string? = nil
+        if base.kind == "Global" then
+            owner = base.name
+        elseif base.kind == "Local" then
+            local localVariable = base.localVar
+            if not localVariable.written and localVariable.init ~= nil then
+                local init = unwrapGroup(localVariable.init)
+                if init.kind == "Global" then
+                    owner = init.name
+                elseif init.kind == "Binary" and init.op == "or" then
+                    local left = unwrapGroup(init.left)
+                    if left.kind == "Global" then
+                        owner = left.name
+                    end
+                end
+            end
+        end
+        if owner == nil or state.globals[owner] ~= nil then
+            return nil, nil
+        end
+        return owner, expression.name
+    end
+    return nil, nil
 end
 
 local analyze
@@ -169,6 +220,10 @@ local function foldInterpString(state: any, node: any): any?
     return stringConstant(table.concat(parts))
 end
 
+local function foldingEnabled(state: any): boolean
+    return state.optimizationLevel >= 2 and not state.getfenvUsed and not state.setfenvUsed
+end
+
 function analyze(state: any, node: any): any?
     local kind = node.kind
     local result = nil
@@ -188,13 +243,34 @@ function analyze(state: any, node: any): any?
         result = nil
     elseif kind == "Call" then
         analyze(state, node.callee)
-        for _, argument in ipairs(node.args) do
-            analyze(state, argument)
+        local arguments = table.create(#node.args)
+        for index, argument in ipairs(node.args) do
+            arguments[index] = analyze(state, argument)
+        end
+        if foldingEnabled(state) and not node.selfCall then
+            local owner, method = resolveGlobal(state, node.callee)
+            if method ~= nil and builtinfold.isFoldable(owner, method) then
+                local foldable = true
+                for _, argument in ipairs(arguments) do
+                    if argument == nil or argument.kind == "table" then
+                        foldable = false
+                        break
+                    end
+                end
+                if foldable then
+                    result = builtinfold.fold(owner, method, arguments)
+                end
+            end
         end
     elseif kind == "IndexName" then
         local base = analyze(state, node.base)
         if base ~= nil and base.kind == "table" then
             result = base.props[node.name]
+        elseif foldingEnabled(state) then
+            local owner = resolveGlobal(state, node)
+            if owner == "math" then
+                result = builtinfold.mathConstant(node.name)
+            end
         end
     elseif kind == "Index" then
         local index = analyze(state, node.key)
@@ -552,17 +628,61 @@ local function collectTableKinds(tree: any): { [any]: boolean }
     return kinds
 end
 
-function constants.run(tree: any): { [any]: any }
-    local state = {
+local function newState(tree: any, options: any?): any
+    return {
         values = {},
         locals = {},
         tableLocals = {},
         tableKinds = collectTableKinds(tree),
+        optimizationLevel = if options ~= nil then options.optimizationLevel or 1 else 1,
+        getfenvUsed = options ~= nil and options.getfenvUsed == true,
+        setfenvUsed = options ~= nil and options.setfenvUsed == true,
+        globals = if options ~= nil then options.globals or {} else {},
     }
+end
+
+function constants.run(tree: any, options: any?): any
+    local state = newState(tree, options)
     for _, statement in ipairs(tree.body) do
         visitStat(state, statement)
     end
-    return state.values
+    return state
+end
+
+-- A region folds a function body or loop body with overridden constants, then restores every write.
+function constants.region(base: any, overrides: { [any]: any }?): any
+    local state = {
+        values = {},
+        locals = table.clone(base.locals),
+        tableLocals = table.clone(base.tableLocals),
+        tableKinds = base.tableKinds,
+        optimizationLevel = base.optimizationLevel,
+        getfenvUsed = base.getfenvUsed,
+        setfenvUsed = base.setfenvUsed,
+        globals = base.globals,
+        changes = {},
+    }
+    if overrides ~= nil then
+        for localVariable, constant in pairs(overrides) do
+            state.changes[#state.changes + 1] = { localVariable = localVariable, value = localVariable.constantValue }
+            localVariable.constantValue = constant
+            state.locals[localVariable] = constant
+        end
+    end
+    return state
+end
+
+function constants.analyzeBody(state: any, body: { any })
+    for _, statement in ipairs(body) do
+        visitStat(state, statement)
+    end
+end
+
+function constants.closeRegion(state: any)
+    for index = #state.changes, 1, -1 do
+        local change = state.changes[index]
+        change.localVariable.constantValue = change.value
+    end
 end
 
 return constants
