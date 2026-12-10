@@ -407,8 +407,8 @@ function Builder:addConstantTable(shape: any): number
     if self.current == nil then
         fail("addConstantTable called with no open function", self:line())
     end
-    -- The dedupe key is the serialized shape: keys first, then each constant id when the shape has any.
-    local key = { "T\0" }
+    -- The dedupe key is the serialized shape: the key count and constant marker first, then the ids.
+    local key = { "T\0", tostring(#shape.keys), if shape.hasConstants then "c" else "t", "\0" }
     for index, value in ipairs(shape.keys) do
         key[#key + 1] = tostring(value)
         key[#key + 1] = ","
