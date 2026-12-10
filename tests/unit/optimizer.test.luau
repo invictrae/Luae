@@ -233,9 +233,13 @@ end
 -- An environment made unsafe by setfenv takes the fallback path for GETIMPORT and FASTCALL.
 do
     local source = [[
-setfenv(1, { math = { pi = 42, abs = function() return 99 end, max = function(a, b) return a + b end } })
+setfenv(1, {
+    math = { pi = 42, abs = function() return 99 end, max = function(a, b) return a + b end },
+    pcall = function(f) return "custom", f() end,
+})
 local n = -1
-return math.pi, math.abs(-1), math.max(1, 2), math.abs(n)
+local status, value = pcall(function() return 5 end)
+return math.pi, math.abs(-1), math.max(1, 2), math.abs(n), status, value
 ]]
     local zero = assert(run(source, { optimizationLevel = 0 }))
     local one = assert(run(source, { optimizationLevel = 1 }))
@@ -243,6 +247,8 @@ return math.pi, math.abs(-1), math.max(1, 2), math.abs(n)
     assert(zero[2] == 99 and one[2] == 99, "FASTCALL1 did not fall back on an unsafe environment")
     assert(zero[3] == 3 and one[3] == 3, "FASTCALL2K did not fall back on an unsafe environment")
     assert(zero[4] == 99 and one[4] == 99, "FASTCALL1 lost its fallback argument move")
+    assert(zero[5] == "custom" and one[5] == "custom", "FASTPCALL did not fall back on an unsafe environment")
+    assert(zero[6] == 5 and one[6] == 5, "FASTPCALL lost its fallback arguments")
 end
 
 -- A capability shadows the root, so an import may not bypass it.
