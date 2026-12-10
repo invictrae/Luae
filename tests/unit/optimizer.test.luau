@@ -22,6 +22,10 @@ local function run(source: string, options: any?): (any, string?)
     return table.pack(table.unpack(results, 2, results.n))
 end
 
+local function runBoth(source: string): (any, any)
+    return assert(run(source, { optimizationLevel = 0 })), assert(run(source, { optimizationLevel = 1 }))
+end
+
 -- Decodes one proto while skipping aux words, so an aux byte is never read as an opcode.
 local function instructions(proto: any): { any }
     local list = {}
@@ -45,9 +49,27 @@ local function instructions(proto: any): { any }
     return list
 end
 
-local function compileProto(source: string, options: any?): any
+local function compileModule(source: string, options: any?): any
     local blob = assert(Luae.compile(source, options), "compilation failed")
-    return assert(loader.load(blob, {})).protos[1]
+    return assert(loader.load(blob, {}))
+end
+
+local function compileProto(source: string, options: any?): any
+    return compileModule(source, options).protos[1]
+end
+
+local function compileMain(source: string, options: any?): any
+    local module = compileModule(source, options)
+    return module.protos[module.main + 1]
+end
+
+local function findIn(proto: any, name: string): any?
+    for _, instruction in ipairs(instructions(proto)) do
+        if instruction.name == name then
+            return instruction
+        end
+    end
+    return nil
 end
 
 local function countOps(source: string, name: string, options: any?): number
@@ -61,12 +83,7 @@ local function countOps(source: string, name: string, options: any?): number
 end
 
 local function findOp(source: string, name: string, options: any?): any?
-    for _, instruction in ipairs(instructions(compileProto(source, options))) do
-        if instruction.name == name then
-            return instruction
-        end
-    end
-    return nil
+    return findIn(compileProto(source, options), name)
 end
 
 -- O1 is the default, O0 stays the plain baseline, and the hot comment overrides the option with the last one winning.
@@ -268,8 +285,7 @@ local count = 0
 for _ in pairs(b) do count += 1 end
 return a.x, a.y, b.x, b.y, count
 ]]
-    local zero = assert(run(source, { optimizationLevel = 0 }))
-    local one = assert(run(source, { optimizationLevel = 1 }))
+    local zero, one = runBoth(source)
     for index = 1, 5 do
         assert(zero[index] == one[index], "two shapes shared one template at index " .. index)
     end
@@ -377,8 +393,7 @@ for key in pairs(t) do out[#out + 1] = key end
 table.sort(out)
 return t.a, t.b, t.c, table.concat(out, ","), "a" .. "b", 1 + 2, not nil
 ]]
-    local zero = assert(run(source, { optimizationLevel = 0 }))
-    local one = assert(run(source, { optimizationLevel = 1 }))
+    local zero, one = runBoth(source)
     for index = 1, zero.n do
         assert(zero[index] == one[index], "O0 and O1 disagree at index " .. index)
     end
@@ -447,8 +462,7 @@ local values = {
 }
 return table.concat(values, "|")
 ]]
-    local zero = assert(run(source, { optimizationLevel = 0 }))
-    local one = assert(run(source, { optimizationLevel = 1 }))
+    local zero, one = runBoth(source)
     assert(zero[1] == one[1], "O0 and O1 disagree: " .. tostring(zero[1]) .. " vs " .. tostring(one[1]))
 
     local errorSource = "local m = math\nreturn m.abs({})"
@@ -475,8 +489,7 @@ local n = -1
 local status, value = pcall(function() return 5 end)
 return math.pi, math.abs(-1), math.max(1, 2), math.abs(n), status, value
 ]]
-    local zero = assert(run(source, { optimizationLevel = 0 }))
-    local one = assert(run(source, { optimizationLevel = 1 }))
+    local zero, one = runBoth(source)
     assert(zero[1] == 42 and one[1] == 42, "GETIMPORT did not fall back on an unsafe environment")
     assert(zero[2] == 99 and one[2] == 99, "FASTCALL1 did not fall back on an unsafe environment")
     assert(zero[3] == 3 and one[3] == 3, "FASTCALL2K did not fall back on an unsafe environment")
@@ -497,19 +510,8 @@ do
 end
 
 -- Locals: constant locals are redundant, live ones reuse registers, and debug ranges stay valid.
-local function compileMain(source: string, options: any?): any
-    local blob = assert(Luae.compile(source, options), "compilation failed")
-    local module = assert(loader.load(blob, {}))
-    return module.protos[module.main + 1]
-end
-
 local function mainOp(source: string, name: string): any?
-    for _, instruction in ipairs(instructions(compileMain(source))) do
-        if instruction.name == name then
-            return instruction
-        end
-    end
-    return nil
+    return findIn(compileMain(source), name)
 end
 
 do
@@ -565,8 +567,7 @@ local function make() return function() return t end end
 local first, second = make(), make()
 return first == second, first() == t
 ]]
-    local zero = assert(run(source, { optimizationLevel = 0 }))
-    local one = assert(run(source, { optimizationLevel = 1 }))
+    local zero, one = runBoth(source)
     assert(zero[1] == false and one[1] == true, "an immutable table capture did not share")
     assert(one[2] == true, "the shared closure lost its captured value")
 end
@@ -581,8 +582,7 @@ local fs = {}
 for i = 1, 3 do fs[i] = function() return i end end
 return fs[1] == fs[2], fs[1](), fs[2](), fs[3]()
 ]]
-    local zero = assert(run(source, { optimizationLevel = 0 }))
-    local one = assert(run(source, { optimizationLevel = 1 }))
+    local zero, one = runBoth(source)
     for index = 1, 4 do
         assert(zero[index] == one[index], "a loop capture differs at index " .. index)
     end
@@ -638,8 +638,7 @@ for i, v in ipairs(u) do
 end
 return cleared, table.concat(seen, ",")
 ]]
-    local zero = assert(run(source, { optimizationLevel = 0 }))
-    local one = assert(run(source, { optimizationLevel = 1 }))
+    local zero, one = runBoth(source)
     assert(zero[1] == true and one[1] == true, "clearing entries during pairs failed")
     assert(zero[2] == one[2], "iteration differs: " .. tostring(zero[2]) .. " vs " .. tostring(one[2]))
 end
@@ -670,13 +669,12 @@ local function level1() level2() end
 local ok, trace = xpcall(level1, function(value) return debug.traceback(tostring(value), 2) end)
 return tostring(ok), trace
 ]]
-    local zero = assert(run(source, { optimizationLevel = 0 }))
-    local one = assert(run(source, { optimizationLevel = 1 }))
+    local zero, one = runBoth(source)
     assert(zero[1] == "false", "the traceback script succeeded")
     assert(zero[2] == one[2], "tracebacks differ:\n" .. tostring(zero[2]) .. "\n" .. tostring(one[2]))
 end
 
--- The locals, closures and loops in this ticket still compile twice to the same bytes.
+-- Locals, closures and loops still compile twice to the same bytes.
 do
     local source = [[
 local t = { 1, 2, 3 }

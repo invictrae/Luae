@@ -525,6 +525,25 @@ local function closeCell(cell: any)
     end
 end
 
+local function captureKind(capture: number): number
+    return math.floor(capture / 256) % 256
+end
+
+local function captureSlot(capture: number): number
+    return math.floor(capture / 65536) % 256
+end
+
+-- A shared closure can only take a value or an outer upvalue; a register capture would need a cell.
+local function captureValue(registers: { any }, metadata: any, capture: number): any
+    local kind = captureKind(capture)
+    if kind == CAPTURE.VAL then
+        return registers[captureSlot(capture)]
+    elseif kind == CAPTURE.UPVAL then
+        return readCell(metadata.upvalues[captureSlot(capture) + 1])
+    end
+    error("luae: DUPCLOSURE captured a register by reference", 0)
+end
+
 local function closeCells(frame: any, offset: number)
     for reg, cell in pairs(frame.cells) do
         if reg >= offset then
@@ -985,14 +1004,10 @@ function runFrames(context: any): any
             local capturePc = pc + 1
             for index = 1, child.nups do
                 local capture = code[capturePc]
-                local kind = math.floor(capture / 256) % 256
-                local register = math.floor(capture / 65536) % 256
-                if kind == CAPTURE.VAL then
-                    upvalues[index] = { open = false, value = registers[register] }
-                elseif kind == CAPTURE.REF then
-                    upvalues[index] = getCell(frame, register)
+                if captureKind(capture) == CAPTURE.REF then
+                    upvalues[index] = getCell(frame, captureSlot(capture))
                 else
-                    upvalues[index] = metadata.upvalues[register + 1]
+                    upvalues[index] = { open = false, value = captureValue(registers, metadata, capture) }
                 end
                 capturePc += 1
             end
@@ -1005,18 +1020,10 @@ function runFrames(context: any): any
             local closure = descriptor.closure
             local reuse = closure ~= nil and descriptor.environment == environment
             if reuse then
+                -- The candidate lands in its register first, so a self-recursive closure compares against itself.
+                registers[a] = closure
                 for index = 1, child.nups do
-                    local capture = code[pc + index]
-                    local kind = math.floor(capture / 256) % 256
-                    local slot = math.floor(capture / 65536) % 256
-                    local value
-                    if kind == CAPTURE.VAL then
-                        value = registers[slot]
-                    elseif kind == CAPTURE.UPVAL then
-                        value = readCell(metadata.upvalues[slot + 1])
-                    else
-                        error("luae: DUPCLOSURE captured a register by reference", 0)
-                    end
+                    local value = captureValue(registers, metadata, code[pc + index])
                     if not rawequal(context.closures[closure].upvalues[index].value, value) then
                         reuse = false
                         break
@@ -1024,25 +1031,16 @@ function runFrames(context: any): any
                 end
             end
             if not reuse then
-                local first = descriptor.closure == nil
+                local firstCapture = descriptor.closure == nil
                 local upvalues = table.create(child.nups)
                 -- The target register is filled before the captures run, so a self-recursive closure captures itself.
                 closure = makeClosure(context, child, upvalues, frame.source, environment)
                 registers[a] = closure
                 for index = 1, child.nups do
-                    local capture = code[pc + index]
-                    local kind = math.floor(capture / 256) % 256
-                    local slot = math.floor(capture / 65536) % 256
-                    if kind == CAPTURE.VAL then
-                        upvalues[index] = { open = false, value = registers[slot] }
-                    elseif kind == CAPTURE.UPVAL then
-                        upvalues[index] = { open = false, value = readCell(metadata.upvalues[slot + 1]) }
-                    else
-                        error("luae: DUPCLOSURE captured a register by reference", 0)
-                    end
+                    upvalues[index] = { open = false, value = captureValue(registers, metadata, code[pc + index]) }
                 end
                 -- Only the first capture set is compared later; a mismatch always duplicates.
-                if first then
+                if firstCapture then
                     descriptor.closure = closure
                     descriptor.environment = environment
                 end

@@ -360,6 +360,7 @@ function Codegen.new(options: { debugLevel: number, optimizationLevel: number? }
         locals = {},
         freeLocalRegs = {},
         regUses = {},
+        -- Live locals only: bindLocal and releaseLocal keep it in step with localStack.
         variables = {},
         loops = {},
         upvalues = {},
@@ -464,7 +465,7 @@ end
 
 -- Local registers are released once their last lexical use is behind them, and reused closest to the top first.
 -- shortcut: only lines are compared, so same-line locals are not released until their block ends.
-function Codegen:popStatLocals(owner: any, statement: any, start: number)
+function Codegen:popStatLocals(block: any, statement: any, start: number)
     if self.optimizationLevel == 0 then
         return
     end
@@ -473,7 +474,7 @@ function Codegen:popStatLocals(owner: any, statement: any, start: number)
         local record = self.localStack[index]
         if record.allocated and not record.reused and not record.captured then
             local localVariable = record.localVariable
-            if localVariable.owner == owner and not localVariable.nonLexicalUse then
+            if localVariable.block == block and not localVariable.nonLexicalUse then
                 local lastUsed = localVariable.lastUsed
                 if lastUsed == nil or statement.line > lastUsed.line then
                     if self:releaseLocal(record) then
@@ -762,14 +763,14 @@ function Codegen:compileExprFunction(node: any, target: number)
         end
     end
     local child = self.builder:addChildFunction(info.protoId)
-    local shared = -1
+    local shared: number? = nil
     if self.optimizationLevel >= 1 and not self.setfenvUsed and self:shouldShareClosure(node) then
         local constant = self.builder:addConstantClosure(info.protoId)
         if constant < 32768 then
             shared = constant
         end
     end
-    if shared >= 0 then
+    if shared ~= nil then
         self.builder:emitAD(OP.DUPCLOSURE, target, shared)
     else
         self.builder:emitAD(OP.NEWCLOSURE, target, child)
@@ -879,7 +880,7 @@ function Codegen:tryImportChain(node: any, target: number): boolean
     return self:emitImport(target, names)
 end
 
-function Codegen:resolveBuiltin(expr: any): (string?, string?)
+function Codegen:resolveGlobalName(expr: any): (string?, string?)
     if self.optimizationLevel < 1 then
         return nil, nil
     end
@@ -891,7 +892,7 @@ function Codegen:resolveBuiltin(expr: any): (string?, string?)
         if init == nil then
             return nil, nil
         end
-        return self:resolveBuiltin(init)
+        return self:resolveGlobalName(init)
     elseif expr.kind == "Global" then
         if self:globalState(expr.name) ~= "default" then
             return nil, nil
@@ -928,7 +929,7 @@ function Codegen:resolveBuiltin(expr: any): (string?, string?)
 end
 
 function Codegen:builtinId(expr: any): number?
-    local owner, method = self:resolveBuiltin(expr)
+    local owner, method = self:resolveGlobalName(expr)
     if method == nil then
         return nil
     end
@@ -936,8 +937,8 @@ function Codegen:builtinId(expr: any): number?
 end
 
 -- The loop fast forms only trust a bare global (or a local aliasing one), never a library member.
-function Codegen:isBuiltinGlobal(expr: any, name: string): boolean
-    local owner, method = self:resolveBuiltin(expr)
+function Codegen:isDefaultGlobal(expr: any, name: string): boolean
+    local owner, method = self:resolveGlobalName(expr)
     return owner == nil and method == name
 end
 
@@ -1936,13 +1937,13 @@ function Codegen:compileStat(node: any)
         if self.optimizationLevel >= 1 and #node.vars <= 2 then
             local values = node.values
             if #values == 1 and values[1].kind == "Call" then
-                if self:isBuiltinGlobal(values[1].callee, "ipairs") then
+                if self:isDefaultGlobal(values[1].callee, "ipairs") then
                     skipOp = OP.FORGPREP_INEXT
-                elseif self:isBuiltinGlobal(values[1].callee, "pairs") then
+                elseif self:isDefaultGlobal(values[1].callee, "pairs") then
                     skipOp = OP.FORGPREP_NEXT
                 end
             elseif #values == 2 and not self.getfenvUsed and not self.setfenvUsed then
-                if self:isBuiltinGlobal(values[1], "next") then
+                if self:isDefaultGlobal(values[1], "next") then
                     skipOp = OP.FORGPREP_NEXT
                 end
             end
@@ -1955,7 +1956,7 @@ function Codegen:compileStat(node: any)
         local continueLabel = builder:emitLabel()
         local backLabel = builder:emitLabel()
         builder:emitAD(OP.FORGLOOP, regs, 0)
-        builder:emitAux((if skipOp == OP.FORGPREP_INEXT then 2147483648 else 0) + #node.vars)
+        builder:emitAux((if skipOp == OP.FORGPREP_INEXT then bytecode.FORGLOOP_IPAIRS_BIT else 0) + #node.vars)
         local endLabel = builder:emitLabel()
         builder:patchJump(prepLabel, backLabel)
         builder:patchJump(backLabel, loopLabel)
