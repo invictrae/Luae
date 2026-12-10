@@ -616,8 +616,6 @@ function Codegen:compileInterpString(node: any, target: number)
     self.regTop = mark
 end
 
-local SELECT_VARARG = 57
-
 function Codegen:globalState(name: string): string
     return self.globals[name] or "default"
 end
@@ -744,10 +742,10 @@ function Codegen:literalConstant(expr: any): number?
     return nil
 end
 
--- Upstream uses the generic form when no specialized form fits, including zero and many arguments.
+-- Upstream uses the generic mode when no specialized mode fits, including zero and many arguments.
 function Codegen:planFastcall(node: any): any?
     local id = self:builtinId(node.callee)
-    if id == nil or id == SELECT_VARARG then
+    if id == nil or id == registry.fastcallId(nil, "select") then
         return nil
     end
     local count = #node.args
@@ -766,12 +764,12 @@ function Codegen:planFastcall(node: any): any?
         if count == 2 then
             local constant = self:literalConstant(node.args[2])
             if constant ~= nil then
-                return { id = id, form = "2K", constant = constant }
+                return { id = id, mode = "2K", constant = constant }
             end
         end
-        return { id = id, form = count }
+        return { id = id, mode = count }
     end
-    return { id = id, form = "generic" }
+    return { id = id, mode = "generic" }
 end
 
 function Codegen:planFastPcall(node: any): any?
@@ -780,10 +778,10 @@ function Codegen:planFastPcall(node: any): any?
     end
     local name = node.callee.name
     if name == "pcall" then
-        return { form = "pcall", id = 0, explicit = #node.args }
+        return { mode = "pcall", id = 0, explicit = #node.args }
     end
     if name == "xpcall" and #node.args >= 2 then
-        return { form = "pcall", id = 1, explicit = #node.args }
+        return { mode = "pcall", id = 1, explicit = #node.args }
     end
     return nil
 end
@@ -793,18 +791,18 @@ function Codegen:emitFastcall(fast: any, direct: { number }, argBase: number)
     local function slot(index: number): number
         return direct[index] or argBase + index - 1
     end
-    if fast.form == 1 then
+    if fast.mode == 1 then
         builder:emitABC(OP.FASTCALL1, fast.id, slot(1), 0)
-    elseif fast.form == 2 then
+    elseif fast.mode == 2 then
         builder:emitABC(OP.FASTCALL2, fast.id, slot(1), 0)
         builder:emitAux(slot(2))
-    elseif fast.form == "2K" then
+    elseif fast.mode == "2K" then
         builder:emitABC(OP.FASTCALL2K, fast.id, slot(1), 0)
         builder:emitAux(fast.constant)
-    elseif fast.form == 3 then
+    elseif fast.mode == 3 then
         builder:emitABC(OP.FASTCALL3, fast.id, slot(1), 0)
         builder:emitAux(slot(2) + slot(3) * 256)
-    elseif fast.form == "pcall" then
+    elseif fast.mode == "pcall" then
         builder:emitABC(OP.FASTPCALL, fast.id, fast.explicit, 0)
     else
         builder:emitABC(OP.FASTCALL, fast.id, 0, 0)
@@ -844,9 +842,9 @@ function Codegen:compileCall(node: any, target: number, count: number, multret: 
     end
 
     local direct = {}
-    if fast ~= nil and fast.form ~= "generic" and fast.form ~= "pcall" then
+    if fast ~= nil and fast.mode ~= "generic" and fast.mode ~= "pcall" then
         for index, argument in ipairs(node.args) do
-            if not (fast.form == "2K" and index == 2) and argument.kind == "Local" then
+            if not (fast.mode == "2K" and index == 2) and argument.kind == "Local" then
                 local reg = self.variables[argument.localVar]
                 if reg ~= nil then
                     direct[index] = reg
@@ -879,12 +877,12 @@ function Codegen:compileCall(node: any, target: number, count: number, multret: 
     end
 
     if fast ~= nil then
-        if fast.form == "pcall" then
+        if fast.mode == "pcall" then
             fast.explicit = #node.args - (if multCall then 1 else 0)
         end
         local fastLabel = self.builder:emitLabel()
         self:emitFastcall(fast, direct, argBase)
-        if fast.form == "2K" then
+        if fast.mode == "2K" then
             self.builder:emitAD(OP.LOADK, argBase + 1, fast.constant)
         end
         for index in ipairs(node.args) do

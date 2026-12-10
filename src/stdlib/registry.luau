@@ -1,4 +1,4 @@
--- Builtin fastcall ids, matching the v14 LuauBuiltinFunction numbering.
+-- This table maps builtin names to their v14 fastcall ids.
 local registry = {}
 
 local IDS = {

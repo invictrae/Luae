@@ -388,7 +388,7 @@ function lexer.lex(source: string): ({ any }?, Diagnostic?, { any }?)
                 local stop = if newline then newline else length + 1
                 local text = source:sub(index + 2, stop - 1)
                 if atStart and text:sub(1, 1) == "!" then
-                    hotComments[#hotComments + 1] = { header = true, content = (text:sub(2):gsub("%s+$", "")) }
+                    hotComments[#hotComments + 1] = { content = (text:sub(2):gsub("%s+$", "")) }
                 end
                 index = if newline then newline else length + 1
             end
@@ -479,7 +479,8 @@ function lexer.lex(source: string): ({ any }?, Diagnostic?, { any }?)
             local matched = nil
             for candidate in pairs(SYMBOLS) do
                 if
-                    source:sub(index, index + #candidate - 1) == candidate and (matched == nil or #candidate > #matched)
+                    source:sub(index, index + #candidate - 1) == candidate
+                    and (matched == nil or #candidate > #matched)
                 then
                     matched = candidate
                 end

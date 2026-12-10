@@ -35,10 +35,10 @@ end
 local function headerLevel(comments: { any }, fallback: number): number
     local level = fallback
     for _, comment in ipairs(comments) do
-        if comment.header and comment.content:sub(1, 9) == "optimize " then
+        if comment.content:sub(1, 9) == "optimize " then
             local text = comment.content:sub(10)
             local digits = text:match("^%s*[+-]?%d+")
-            local value = if digits ~= nil then tonumber(digits) or 0 else 0
+            local value = if digits ~= nil then tonumber(digits) else 0
             level = math.max(0, math.min(2, value))
         end
     end

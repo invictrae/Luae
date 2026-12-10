@@ -69,7 +69,7 @@ local function findOp(source: string, name: string, options: any?): any?
     return nil
 end
 
--- O1 is the default; O0 stays the plain baseline; the hot comment overrides the option and the last one wins.
+-- O1 is the default, O0 stays the plain baseline, and the hot comment overrides the option with the last one winning.
 assert(countOps("return print", "GETIMPORT") == 1, "the default level is not O1")
 assert(countOps("return print", "GETIMPORT", { optimizationLevel = 0 }) == 0, "O0 emitted GETIMPORT")
 assert(countOps("return print", "GETGLOBAL", { optimizationLevel = 0 }) == 1, "O0 lost GETGLOBAL")
@@ -84,7 +84,6 @@ assert(countOps("return math.abs(-1)", "FASTCALL1", { optimizationLevel = 0 }) =
 assert(countOps("return pcall(print)", "FASTPCALL", { optimizationLevel = 0 }) == 0, "O0 emitted FASTPCALL")
 
 -- Imports cover bare globals and up to three names, and never a global written anywhere in the chunk.
-assert(countOps("return print", "GETIMPORT") == 1, "an unwritten global was not imported")
 do
     local instruction = findOp("return math.pi", "GETIMPORT")
     assert(instruction ~= nil and math.floor(instruction.aux / 2 ^ 30) == 2, "an index chain was not imported")
@@ -103,7 +102,7 @@ assert(countOps("return _G", "GETIMPORT") == 0, "_G was imported instead of read
 assert(countOps("return _G", "GETGLOBAL") == 1, "_G lost its GETGLOBAL")
 assert(countOps("return math.pi", "GETTABLEKS", { optimizationLevel = 0 }) == 1, "O0 lost GETTABLEKS")
 
--- Resolution belongs to one load: the same blob resolved against two roots holds two values.
+-- Resolution belongs to one load, so the same blob resolved against two roots holds two values.
 do
     local blob = assert(Luae.compile("return marker"))
     local first = assert(loader.load(blob, { marker = 1 }))

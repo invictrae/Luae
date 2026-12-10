@@ -128,6 +128,19 @@ end
 
 bytecode.OP = OP
 
+function bytecode.isFastcall(op: number): boolean
+    return op == OP.FASTCALL
+        or op == OP.FASTCALL1
+        or op == OP.FASTCALL2
+        or op == OP.FASTCALL2K
+        or op == OP.FASTCALL3
+        or op == OP.FASTPCALL
+end
+
+function bytecode.fastcallHasAux(op: number): boolean
+    return op == OP.FASTCALL2 or op == OP.FASTCALL2K or op == OP.FASTCALL3
+end
+
 bytecode.CAPTURE = {
     VAL = 0,
     REF = 1,
