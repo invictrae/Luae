@@ -17,6 +17,8 @@ bytecode.CONSTANT_TAG = {
     NUMBER = 2,
     STRING = 3,
     IMPORT = 4,
+    TABLE = 5,
+    TABLE_WITH_CONSTANTS = 8,
 }
 
 local DEFINITIONS = {
@@ -74,7 +76,7 @@ local DEFINITIONS = {
     MINUS = { id = 51, form = "ABC", aux = false, implemented = true },
     LENGTH = { id = 52, form = "ABC", aux = false, implemented = true },
     NEWTABLE = { id = 53, form = "ABC", aux = true, implemented = true },
-    DUPTABLE = { id = 54 },
+    DUPTABLE = { id = 54, form = "AD", aux = false, implemented = true },
     SETLIST = { id = 55, form = "ABC", aux = true, implemented = true },
     FORNPREP = { id = 56, form = "AD", aux = false, implemented = true },
     FORNLOOP = { id = 57, form = "AD", aux = false, implemented = true },
@@ -97,10 +99,10 @@ local DEFINITIONS = {
     FASTCALL2 = { id = 74, form = "ABC", aux = true, implemented = true },
     FASTCALL2K = { id = 75, form = "ABC", aux = true, implemented = true },
     FORGPREP = { id = 76, form = "AD", aux = false, implemented = true },
-    JUMPXEQKNIL = { id = 77 },
-    JUMPXEQKB = { id = 78 },
-    JUMPXEQKN = { id = 79 },
-    JUMPXEQKS = { id = 80 },
+    JUMPXEQKNIL = { id = 77, form = "AD", aux = true, implemented = true },
+    JUMPXEQKB = { id = 78, form = "AD", aux = true, implemented = true },
+    JUMPXEQKN = { id = 79, form = "AD", aux = true, implemented = true },
+    JUMPXEQKS = { id = 80, form = "AD", aux = true, implemented = true },
     IDIV = { id = 81, form = "ABC", aux = false, implemented = true },
     IDIVK = { id = 82 },
     GETUDATAKS = { id = 83 },
