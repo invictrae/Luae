@@ -40,13 +40,11 @@ local function readSource(path: string): string
     return source
 end
 
--- Scans the -O/-g options that precede the file and returns the compile settings and the file index.
-local function parseLevels(
-    arguments: { string },
-    index: number
-): ({ optimizationLevel: number, debugLevel: number }, number)
+-- Scans the -O and -g options that precede the file and returns the levels and the file index.
+local function parseOptions(arguments: { string }): ({ optimizationLevel: number, debugLevel: number }, number)
     local optimizationLevel = 1
     local debugLevel = 1
+    local index = 2
     while arguments[index] ~= nil do
         local argument = arguments[index]
         if argument == "-h" or argument == "--help" then
@@ -74,7 +72,7 @@ local function parseLevels(
 end
 
 local function runCommand(arguments: { string }): number
-    local levels, index = parseLevels(arguments, 2)
+    local levels, index = parseOptions(arguments)
     local path = arguments[index]
     if path == nil then
         usageError("luae: run needs a file")
@@ -94,12 +92,12 @@ local function runCommand(arguments: { string }): number
     if ok then
         return 0
     end
-    stdio.ewrite(tostring(value) .. "\nstacktrace:\n" .. (traceback or ""))
+    stdio.ewrite(tostring(value) .. "\ntraceback:\n" .. (traceback or ""))
     return 1
 end
 
 local function compileCommand(arguments: { string }): number
-    local levels, index = parseLevels(arguments, 2)
+    local levels, index = parseOptions(arguments)
     local path = arguments[index]
     if path == nil then
         usageError("luae: compile needs a file")
@@ -136,7 +134,7 @@ local function compileCommand(arguments: { string }): number
 end
 
 local function replCommand(arguments: { string }): number
-    local levels, index = parseLevels(arguments, 2)
+    local levels, index = parseOptions(arguments)
     if arguments[index] ~= nil then
         usageError("luae: unexpected argument '" .. arguments[index] .. "'")
     end
@@ -184,7 +182,7 @@ local function replCommand(arguments: { string }): number
         end
         if results == nil then
             if traceback ~= nil and traceback ~= "" then
-                stdio.write(message .. "\nstack backtrace:\n" .. traceback)
+                stdio.write(message .. "\ntraceback:\n" .. traceback)
             else
                 stdio.write(message .. "\n")
             end
