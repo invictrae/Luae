@@ -765,4 +765,178 @@ return f(), make(2)(), total
     assert(Luae.compile(source) == Luae.compile(source), "two O1 compilations differ")
 end
 
+-- O2 folds builtin calls with constant arguments and the math constants, and stops at the fenv guard.
+local O2 = { optimizationLevel = 2 }
+local function mainOpAt(source: string, name: string, level: number): any?
+    return findIn(compileMain(source, { optimizationLevel = level }), name)
+end
+local function countMainAt(source: string, name: string, level: number): number
+    local count = 0
+    for _, instruction in ipairs(instructions(compileMain(source, { optimizationLevel = level }))) do
+        if instruction.name == name then
+            count += 1
+        end
+    end
+    return count
+end
+
+assert(countMainAt("return math.abs(-2)", "FASTCALL1", 2) == 0, "O2 did not fold a foldable builtin")
+assert(countMainAt("return math.abs(-2)", "FASTCALL1", 1) == 1, "O1 folded a builtin call")
+do
+    local instruction = mainOpAt("return math.abs(-2)", "LOADN", 2)
+    assert(instruction ~= nil and instruction.d == 2, "the folded builtin value is wrong")
+end
+assert(countMainAt("return math.max(1, 2, 3)", "FASTCALL3", 2) == 0, "a variadic math fold kept its call")
+assert(countMainAt("return bit32.band(7, 3)", "FASTCALL2K", 2) == 0, "a bit32 fold kept its call")
+assert(countMainAt("return string.sub('abcd', 2, 3)", "FASTCALL3", 2) == 0, "a string fold kept its call")
+assert(countMainAt("return type(1)", "FASTCALL1", 2) == 0, "type did not fold")
+assert(countMainAt("return math.frexp(1)", "FASTCALL1", 2) == 1, "a non-foldable builtin was folded")
+assert(countMainAt("return math.pi", "GETIMPORT", 2) == 0, "a math constant was not folded")
+assert(countMainAt("return math.round(0.49999999999999994)", "FASTCALL1", 2) == 0, "round did not fold")
+do
+    local results = assert(run("return math.round(0.49999999999999994), math.round(-0.5), 1 / math.round(-0.0)", O2))
+    assert(results[1] == 0 and results[2] == -1 and results[3] == -math.huge, "the folded round differs")
+end
+do
+    local source = "local g = getfenv\nreturn math.pi, math.abs(-2)"
+    assert(countMainAt(source, "GETIMPORT", 2) == 3, "a fenv use did not disable builtin folding")
+end
+assert(countMainAt("local m = math\nm.abs = print\nreturn m.abs(-2)", "FASTCALL1", 2) == 0, "a written alias folded")
+
+-- O2 inlines non-vararg, non-method calls, keeps extra arguments' effects, and compiles in order.
+assert(countMainAt("local function f(a) return a + 1 end return f(2)", "CALL", 2) == 0, "O2 did not inline a call")
+assert(countMainAt("local function f(a) return a + 1 end return f(2)", "CALL", 1) == 1, "O1 inlined a call")
+assert(countMainAt("return (function() return 1 end)()", "CALL", 2) == 0, "an IIFE was not inlined")
+assert(
+    countMainAt("local t = { f = function() return 7 end }\nreturn t.f()", "CALL", 2) == 0,
+    "a constant-table callee was not inlined"
+)
+assert(
+    countMainAt("local function f(...) return ... end\nreturn f(1)", "CALL", 2) == 1,
+    "a vararg function was inlined"
+)
+do
+    local source = [[
+local log = {}
+local function mark(value) log[#log + 1] = value return value end
+local function one(a) return a end
+return one(mark("a"), mark("b"), mark("c")), table.concat(log, "")
+]]
+    local results = assert(run(source, O2))
+    assert(results[1] == "a" and results[2] == "abc", "extra arguments were not evaluated in order")
+end
+do
+    local source = "local function f(a, b) return a, b end\nlocal x, y = f(1, 2)\nreturn x, y"
+    local results = assert(run(source, O2))
+    assert(results[1] == 1 and results[2] == 2, "an inlined multiple return lost a value")
+end
+do
+    local source = "local function f(a) return a end\nreturn f(1, 2)"
+    assert(assert(run(source, O2))[1] == 1, "missing parameters changed the result")
+end
+do
+    local source = "local function f(a) return 9 end\nreturn f(...)"
+    assert(assert(run(source, O2))[1] == 9, "a vararg argument changed the result")
+end
+do
+    local source = [[
+local function inner()
+    error("boom")
+end
+local function outer()
+    inner()
+end
+local ok, trace = xpcall(outer, function(value) return debug.traceback(tostring(value), 1) end)
+return trace
+]]
+    local o1 = assert(run(source, { optimizationLevel = 1 }))
+    local o2 = assert(run(source, O2))
+    assert(o1[1]:find("function inner", 1, true) ~= nil, "O1 lost the callee frame")
+    assert(o2[1]:find("function inner", 1, true) == nil, "O2 kept an inlined callee frame")
+    assert(o2[1]:find("case:2", 1, true) ~= nil, "the inlined body lost its callee line")
+end
+do
+    local source = "local function fact(n) if n <= 1 then return 1 end return n * fact(n - 1) end return fact(5)"
+    assert(assert(run(source, O2))[1] == 120, "recursive inlining changed a result")
+end
+
+-- O2 unrolls constant numeric loops within the cap, and rejects a written variable.
+assert(
+    mainOpAt("local total = 0\nfor i = 1, 3 do total += i end\nreturn total", "FORNPREP", 2) == nil,
+    "a small constant loop was not unrolled"
+)
+assert(
+    mainOpAt("local total = 0\nfor i = 1, 3 do total += i end\nreturn total", "FORNPREP", 1) ~= nil,
+    "O1 unrolled a loop"
+)
+assert(
+    mainOpAt("for i = 1, 26 do local x = i end\nreturn 1", "FORNPREP", 2) ~= nil,
+    "a loop over the trip cap was unrolled"
+)
+assert(
+    mainOpAt("for i = 1, 3 do i = 2 end\nreturn 1", "FORNPREP", 2) ~= nil,
+    "a loop with a written variable was unrolled"
+)
+do
+    local results = assert(run("for i = 2, 1 do error('boom') end\nreturn 1", O2))
+    assert(results[1] == 1, "a zero-trip loop compiled its body")
+end
+do
+    local source = [[
+local total = 0
+for i = 1, 5 do
+    if i == 3 then continue end
+    if i == 5 then break end
+    total = total * 10 + i
+end
+return total
+]]
+    assert(assert(run(source, O2))[1] == 124, "unrolled break or continue changed the result")
+end
+do
+    local source = [[
+local fs = {}
+for i = 1, 3 do fs[i] = function() return i end end
+return fs[1](), fs[2](), fs[3]()
+]]
+    local results = assert(run(source, O2))
+    assert(results[1] == 1 and results[2] == 2 and results[3] == 3, "an unrolled loop capture was shared")
+end
+do
+    local source = "local out\nfor i = -0.0, -0.0 do out = 1 / i end\nreturn out"
+    assert(assert(run(source, O2))[1] == -math.huge, "unrolling lost negative zero")
+end
+do
+    local source = "local total = 0\nfor i = 3, 1, -1 do total = total * 10 + i end\nreturn total"
+    assert(assert(run(source, O2))[1] == 321, "a negative-step loop changed its values")
+end
+
+-- The O2 lane keeps O1 values and first error lines for the same source, and compiles twice to the same bytes.
+do
+    local source = [[
+local function add(a, b) return a + b end
+local function bump(value) return value + 1 end
+local total = 0
+for i = 1, 4 do total = add(total, bump(i)) end
+local ok, message = pcall(function() return add(total, nil) end)
+return total, tostring(ok), message
+]]
+    local one = assert(run(source, { optimizationLevel = 1 }))
+    local two = assert(run(source, O2))
+    for index = 1, one.n do
+        assert(one[index] == two[index], "O1 and O2 disagree at index " .. index)
+    end
+end
+do
+    local source = [[
+local function f(a, b)
+    local out = 0
+    for i = 1, 3 do out += a * i + b end
+    return out
+end
+return f(2, 3)
+]]
+    assert(Luae.compile(source, O2) == Luae.compile(source, O2), "two O2 compilations differ")
+end
+
 print("optimizer: ok")
