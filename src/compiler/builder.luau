@@ -129,7 +129,9 @@ local function writeProto(parts: { string }, proto: any)
     writeVarInt(parts, #proto.constants)
     for _, constant in ipairs(proto.constants) do
         writeByte(parts, constant.tag)
-        if constant.tag == bytecode.CONSTANT_TAG.NUMBER then
+        if constant.tag == bytecode.CONSTANT_TAG.BOOLEAN then
+            writeByte(parts, if constant.value then 1 else 0)
+        elseif constant.tag == bytecode.CONSTANT_TAG.NUMBER then
             parts[#parts + 1] = string.pack("<d", constant.value)
         elseif constant.tag == bytecode.CONSTANT_TAG.STRING then
             writeVarInt(parts, constant.id)
@@ -339,6 +341,47 @@ function Builder:addConstantNumber(value: number): number
     return id
 end
 
+function Builder:addConstantNil(): number
+    if self.current == nil then
+        fail("addConstantNil called with no open function", self:line())
+    end
+    local key = "z\0"
+    local id = self.current.constantIds[key]
+    if id ~= nil then
+        return id
+    end
+    if #self.current.constants >= bytecode.MAX_CONSTANT then
+        fail("constant table exceeds 8388608 entries", self:line())
+    end
+    id = #self.current.constants
+    self.current.constantIds[key] = id
+    self.current.constants[#self.current.constants + 1] = {
+        tag = bytecode.CONSTANT_TAG.NIL,
+    }
+    return id
+end
+
+function Builder:addConstantBoolean(value: boolean): number
+    if self.current == nil then
+        fail("addConstantBoolean called with no open function", self:line())
+    end
+    local key = "b\0" .. tostring(value)
+    local id = self.current.constantIds[key]
+    if id ~= nil then
+        return id
+    end
+    if #self.current.constants >= bytecode.MAX_CONSTANT then
+        fail("constant table exceeds 8388608 entries", self:line())
+    end
+    id = #self.current.constants
+    self.current.constantIds[key] = id
+    self.current.constants[#self.current.constants + 1] = {
+        tag = bytecode.CONSTANT_TAG.BOOLEAN,
+        value = value,
+    }
+    return id
+end
+
 function Builder:addImport(iid: number): number
     if self.current == nil then
         fail("addImport called with no open function", self:line())
@@ -365,7 +408,7 @@ function Builder:addConstantTable(shape: any): number
         fail("addConstantTable called with no open function", self:line())
     end
     -- The dedupe key is the serialized shape: keys first, then each constant id when the shape has any.
-    local key = { "t\0" }
+    local key = { "T\0" }
     for index, value in ipairs(shape.keys) do
         key[#key + 1] = tostring(value)
         key[#key + 1] = ","
