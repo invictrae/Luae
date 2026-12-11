@@ -35,10 +35,12 @@ local passing = {
 local passed = gates.evaluate(passing, { "arith", "calls" }, nil)
 assert(#passed.failures == 0, "a passing ladder failed: " .. table.concat(passed.failures, "; "))
 assert(math.abs(passed.speedGeomean - 1.543) < 0.01, "the speed geomean did not follow the ratios")
+assert(math.abs(passed.worstSpeed - 1 / 0.7) < 1e-9, "the worst per-case speed ratio did not follow the cases")
 
 local slow = { arith = caseRuns(1.0, 1.1, 1.0) }
 local slowResult = gates.evaluate(slow, { "arith" }, nil)
 assert(#slowResult.failures == 2, "a 0.91x O1 case did not fail the floor and the geomean")
+assert(math.abs(slowResult.worstSpeed - 1 / 1.1) < 1e-9, "a failing case did not set the worst speed ratio")
 
 local expensive = { arith = caseRuns(1.0, 0.7, 0.9) }
 expensive.arith.O1.compile_s = 0.03
