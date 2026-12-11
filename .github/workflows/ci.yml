@@ -51,3 +51,25 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - run: just unit
+
+  bench-quick:
+    name: bench-quick
+    if: github.event_name == 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Run the quick bench
+        shell: bash
+        run: just bench-quick | tee bench-quick.log
+      - name: Upload the bench records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: bench-quick-${{ github.run_attempt }}
+          path: |
+            bench-quick.log
+            bench/results/*.jsonl
+          retention-days: 7
+          if-no-files-found: warn
