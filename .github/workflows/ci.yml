@@ -60,6 +60,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
+      - name: Label the bench host
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_ENV -Value "LUAE_BENCH_HOST=github-$($env:ImageOS)"
       - name: Run the quick bench
         shell: bash
         run: just bench-quick | tee bench-quick.log
