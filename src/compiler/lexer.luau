@@ -1,3 +1,5 @@
+local diagnostic = require("./diagnostic")
+
 local lexer = {}
 
 local KEYWORDS = {
@@ -80,11 +82,6 @@ local ESCAPES = {
     ["'"] = "'",
 }
 
-export type Diagnostic = {
-    line: number,
-    message: string,
-}
-
 local function isNameStart(character: string): boolean
     return character:match("[A-Za-z_]") ~= nil
 end
@@ -94,7 +91,7 @@ local function isNameContinue(character: string): boolean
 end
 
 local function malformed(line: number, message: string): never
-    error({ line = line, message = message }, 0)
+    diagnostic.raise(line, message)
 end
 
 local function cleanUnderscores(text: string): string
@@ -350,7 +347,7 @@ local function lexInterpolationSection(source: string, index: number, line: numb
     malformed(line, "Malformed interpolated string")
 end
 
-function lexer.lex(source: string): ({ any }?, Diagnostic?, { any }?)
+function lexer.lex(source: string): ({ any }, { any })
     local tokens = {}
     local hotComments = {}
     local index = 1
@@ -441,7 +438,7 @@ function lexer.lex(source: string): ({ any }?, Diagnostic?, { any }?)
         then
             local separator = longBracketOpen(source, index)
             if separator == nil then
-                return nil, { line = line, message = "Malformed multi-line string" }
+                diagnostic.raise(line, "Malformed multi-line string")
             end
             local tokenLine = line
             local value
@@ -486,7 +483,7 @@ function lexer.lex(source: string): ({ any }?, Diagnostic?, { any }?)
                 end
             end
             if matched == nil then
-                return nil, { line = line, message = string.format("Unexpected character '%s'", character) }
+                diagnostic.raise(line, string.format("Unexpected character '%s'", character))
             end
             add("symbol", matched, line)
             index += #matched
@@ -494,7 +491,7 @@ function lexer.lex(source: string): ({ any }?, Diagnostic?, { any }?)
     end
 
     add("eof", nil, line)
-    return tokens, nil, hotComments
+    return tokens, hotComments
 end
 
 return lexer
