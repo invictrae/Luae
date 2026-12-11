@@ -72,11 +72,9 @@ local function pin(tag: string, upstream: string)
     print(string.format("release: %s is tag %s at %s", upstream, described, commit))
 end
 
-local function notes(tag: string, checksPath: string, summaryPath: string, outputPath: string)
+local function checkRuns(tag: string, path: string): any
     local meta = metadata(tag)
-    local section = changelog(meta)
-
-    local checks = serde.decode("json", read(checksPath))
+    local checks = serde.decode("json", read(path))
     local oracleRun: any = nil
     for _, name in ipairs({ "oracle", "conformance" }) do
         local run = lib.latestCheckRun(checks, name)
@@ -88,6 +86,13 @@ local function notes(tag: string, checksPath: string, summaryPath: string, outpu
             oracleRun = run
         end
     end
+    return oracleRun
+end
+
+local function notes(tag: string, checksPath: string, summaryPath: string, outputPath: string)
+    local meta = metadata(tag)
+    local section = changelog(meta)
+    local oracleRun = checkRuns(tag, checksPath)
 
     local metrics, metricsProblem = lib.metrics(serde.decode("json", read(summaryPath)))
     if metrics == nil then
@@ -104,6 +109,10 @@ if command == "preflight" then
     preflight(process.args[2] or fail("preflight needs a tag"))
 elseif command == "pin" then
     pin(process.args[2] or fail("pin needs a tag"), process.args[3] or fail("pin needs the fetched checkout"))
+elseif command == "checks" then
+    local tag = process.args[2] or fail("checks needs a tag")
+    checkRuns(tag, process.args[3] or fail("checks needs the check-runs file"))
+    print("release: oracle and conformance are green on " .. tag)
 elseif command == "notes" then
     notes(
         process.args[2] or fail("notes needs a tag"),
@@ -113,7 +122,7 @@ elseif command == "notes" then
     )
 else
     print(
-        "usage: lune run tests/release/main.luau <preflight <tag>|pin <tag> <checkout>|notes <tag> <check-runs> <summary> <out>>"
+        "usage: lune run tests/release/main.luau <preflight <tag>|pin <tag> <checkout>|checks <tag> <check-runs>|notes <tag> <check-runs> <summary> <out>>"
     )
     process.exit(1)
 end
