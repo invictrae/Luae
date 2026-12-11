@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags: ["luae-v*"]
+
+permissions:
+  contents: write
+  checks: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/setup
+      - name: Check the tag against the version module
+        id: version
+        shell: bash
+        run: just release-gate preflight "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+      - name: Require the tagged commit on main
+        shell: bash
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: Fetch the pinned upstream checkout
+        run: just oracle-fetch
+      - name: Check the fetched checkout against the recorded pin
+        shell: bash
+        run: just release-gate pin "$GITHUB_REF_NAME" "build/upstream-${{ steps.version.outputs.luau_version }}"
+      - name: Fetch the check-runs for the tagged commit
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" > check-runs.json
+      - name: Install the pinned Luau
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:RUNNER_TEMP 'tools'
+          $zip = Join-Path $env:RUNNER_TEMP 'luau.zip'
+          Invoke-WebRequest -Uri 'https://github.com/luau-lang/luau/releases/download/0.749/luau-windows.zip' -OutFile $zip
+          $expected = '69801e99955eb93a9cb01c74d6deb6ab289f80d61fe53a46c2d09abb75a17327'
+          $actual = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) {
+            throw "Luau SHA-256 mismatch: expected $expected, got $actual"
+          }
+          Expand-Archive -LiteralPath $zip -DestinationPath $tools -Force
+      - name: Label the bench host
+        shell: pwsh
+        run: Add-Content -Path $env:GITHUB_ENV -Value "LUAE_BENCH_HOST=github-$($env:ImageOS)"
+      - name: Run the bench gates
+        shell: bash
+        run: just bench --require-baseline --summary bench/results/summary.json | tee bench.log
+      - name: Compare against the native CLI
+        shell: bash
+        run: just bench-upstream | tee bench-upstream.log
+      - name: Build the release notes
+        shell: bash
+        run: just release-gate notes "$GITHUB_REF_NAME" check-runs.json bench/results/summary.json release-notes.md
+      - name: Publish the source-only release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" --title "Luae ${{ steps.version.outputs.version }} (Luau ${{ steps.version.outputs.luau_version }})" --notes-file release-notes.md
+      - name: Upload the bench records
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-bench-${{ github.run_attempt }}
+          path: |
+            bench.log
+            bench-upstream.log
+            bench/results/*.jsonl
+          retention-days: 7
+          if-no-files-found: warn
