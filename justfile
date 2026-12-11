@@ -48,8 +48,8 @@ conformance-case file *args:
 conformance-o2 *args:
     lune run tests/conformance/main.luau o2 {{args}}
 
-bench:
-    lune run bench/runner.luau
+bench *args:
+    lune run bench/runner.luau {{args}}
 
 bench-quick:
     lune run bench/runner.luau --quick
@@ -59,6 +59,9 @@ bench-upstream:
 
 bench-bless *args:
     lune run bench/runner.luau --bless {{args}}
+
+release-gate command *args:
+    lune run tests/release/main.luau {{command}} {{args}}
 
 test: check unit conformance
 
