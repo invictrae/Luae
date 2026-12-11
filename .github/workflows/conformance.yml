@@ -37,11 +37,12 @@ jobs:
           $toolchain = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)).ToLowerInvariant().Substring(0, 16)
           Add-Content -Path $env:GITHUB_OUTPUT -Value "commit=$commit"
           Add-Content -Path $env:GITHUB_OUTPUT -Value "toolchain=$toolchain"
+          Add-Content -Path $env:GITHUB_OUTPUT -Value "image=$($env:ImageOS)-$($env:ImageVersion)"
       - name: Restore the oracle build cache
         uses: actions/cache@v6
         with:
           path: build/upstream-*/build-oracle
-          key: oracle-${{ runner.os }}-${{ runner.arch }}-${{ env.ImageOS }}-${{ env.ImageVersion }}-${{ steps.pins.outputs.commit }}-${{ steps.pins.outputs.toolchain }}
+          key: oracle-${{ runner.os }}-${{ runner.arch }}-${{ steps.pins.outputs.image }}-${{ steps.pins.outputs.commit }}-${{ steps.pins.outputs.toolchain }}
       - name: Discard a cache with a mismatched pin
         shell: pwsh
         run: |
