@@ -21,6 +21,8 @@ local options = {
     mode = "full",
     host = nil,
     luau = nil,
+    requireBaseline = false,
+    summary = nil,
 }
 local index = 1
 while index <= #process.args do
@@ -31,6 +33,15 @@ while index <= #process.args do
         options.mode = "upstream"
     elseif argument == "--bless" then
         options.mode = "bless"
+    elseif argument == "--require-baseline" then
+        options.requireBaseline = true
+    elseif argument == "--summary" then
+        index += 1
+        options.summary = process.args[index]
+        if options.summary == nil then
+            print("bench: --summary needs a path")
+            process.exit(2)
+        end
     elseif argument == "--host" then
         index += 1
         options.host = process.args[index] or nil
@@ -223,6 +234,22 @@ local function writeResults(records: { any })
     return path
 end
 
+local function writeSummary(result: any, baseline: string, path: string)
+    fs.writeDir(RESULTS)
+    local summary = {
+        speed_geomean = result.speedGeomean,
+        speed_floor = result.worstSpeed,
+        compile_o1_geomean = result.compileO1Geomean,
+        compile_o1_worst = result.worstCompileO1,
+        compile_o2_geomean = result.compileO2Geomean,
+        compile_o2_worst = result.worstCompileO2,
+        chunk_o1_geomean = result.chunkO1Geomean,
+        chunk_o2_worst = result.worstChunkO2,
+        baseline = baseline,
+    }
+    fs.writeFile(path, serde.encode("json", summary, true) .. "\n")
+end
+
 local function hostLabel(): string
     if options.host ~= nil and options.host ~= "" then
         return options.host
@@ -288,6 +315,16 @@ end
 
 local function benchFull()
     local cases = selectedCases()
+    local baseline, baselineNote = loadBaseline()
+    if baseline == nil then
+        if options.requireBaseline then
+            fail(
+                (baselineNote or "no baseline")
+                    .. "; run the Bench bless workflow (.github/workflows/bench-bless.yml) and commit the artifact"
+            )
+        end
+        print("bench: " .. (baselineNote or "no baseline") .. "; baseline gate skipped")
+    end
     local runs = {}
     local allRecords = {}
     local errors = {}
@@ -305,11 +342,6 @@ local function benchFull()
     local order = {}
     for _, case in ipairs(cases) do
         table.insert(order, case.case)
-    end
-
-    local baseline, baselineNote = loadBaseline()
-    if baseline == nil and baselineNote ~= nil then
-        print("bench: " .. baselineNote .. "; baseline gate skipped")
     end
 
     local corpusConfirm = gates.needsCorpusConfirmation(runs, order)
@@ -382,6 +414,10 @@ local function benchFull()
         )
     )
     print("bench: wrote " .. path)
+    if options.summary ~= nil then
+        writeSummary(result, baselinePath(), options.summary)
+        print("bench: wrote " .. options.summary)
+    end
     if #errors > 0 then
         for _, message in ipairs(errors) do
             print("bench: error: " .. message)
