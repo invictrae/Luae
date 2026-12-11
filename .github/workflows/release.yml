@@ -39,6 +39,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs" > check-runs.json
+      - name: Require green oracle and conformance check-runs
+        shell: bash
+        run: just release-gate checks "$GITHUB_REF_NAME" check-runs.json
       - name: Install the pinned Luau
         shell: pwsh
         run: |
