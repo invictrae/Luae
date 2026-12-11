@@ -103,4 +103,4 @@ local unlinked = lib.compatibilityBlock({
 }, metrics :: any, nil)
 assert(unlinked:find("built from that commit\n", 1, true) ~= nil, "an unlinked oracle line gained a trailing space")
 
-print("ok   release")
+print("release: ok")
