@@ -120,7 +120,7 @@ function gates.evaluate(runs: any, order: { string }, baseline: any?): any
     local worstCompileO1 = 0
     local worstCompileO2 = 0
     local worstChunkO2 = 0
-    local worstSpeed = math.huge
+    local worstSpeed = 0
 
     for _, name in ipairs(order) do
         local caseRuns = runs[name]
@@ -128,7 +128,9 @@ function gates.evaluate(runs: any, order: { string }, baseline: any?): any
             table.insert(failures, name .. ": missing level record")
         else
             local ratio = speedRatio(caseRuns)
-            worstSpeed = math.min(worstSpeed, ratio)
+            if worstSpeed == 0 or ratio < worstSpeed then
+                worstSpeed = ratio
+            end
             if ratio < gates.thresholds.speedCase then
                 table.insert(
                     failures,
