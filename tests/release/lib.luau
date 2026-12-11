@@ -10,7 +10,7 @@ end
 function lib.changelogSection(changelog: string, version: string): string?
     local heading = "## [" .. version .. "]"
     local lines = {}
-    for line in changelog:gmatch("[^\r\n]*") do
+    for line in (changelog:gsub("\r\n?", "\n") .. "\n"):gmatch("(.-)\n") do
         table.insert(lines, line)
     end
     local start = nil
