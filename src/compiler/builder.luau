@@ -1,18 +1,14 @@
 local bytecode = require("../bytecode")
+local diagnostic = require("./diagnostic")
 
 local Builder = {}
 Builder.__index = Builder
 
 local function fail(message: string, line: number?): never
-    local detail = "luae: " .. message
-    error(
-        setmetatable({ line = line or 1, message = message }, {
-            __tostring = function()
-                return detail
-            end,
-        }),
-        0
-    )
+    if line == nil then
+        error("luae: " .. message, 0)
+    end
+    diagnostic.raise(line, message)
 end
 
 local function checkInteger(value: any, name: string, minimum: number, maximum: number, line: number?): number
@@ -240,17 +236,17 @@ end
 function Builder:setFunctionLine(line: number)
     checkInteger(line, "linedefined", 0, 2 ^ 23 - 1)
     if self.current == nil then
-        fail("setFunctionLine called with no open function", self:line())
+        fail("setFunctionLine called with no open function")
     end
     self.current.linedefined = line
 end
 
 function Builder:setDebugFunctionName(name: string)
     if type(name) ~= "string" then
-        fail("debug function name must be a string", self:line())
+        fail("debug function name must be a string")
     end
     if self.current == nil then
-        fail("setDebugFunctionName called with no open function", self:line())
+        fail("setDebugFunctionName called with no open function")
     end
     self.current.debugName = name
 end
@@ -258,14 +254,14 @@ end
 function Builder:setDebugLine(line: number)
     checkInteger(line, "line", 0, 2 ^ 23 - 1)
     if self.current == nil then
-        fail("setDebugLine called with no open function", self:line())
+        fail("setDebugLine called with no open function")
     end
     self.current.line = line
 end
 
 function Builder:push(word: number)
     if self.current == nil then
-        fail("emit called with no open function", self:line())
+        fail("emit called with no open function")
     end
     if #self.current.code >= bytecode.MAX_INSTRUCTION then
         fail("instruction count exceeds 1000000000", self:line())
@@ -275,31 +271,31 @@ function Builder:push(word: number)
 end
 
 function Builder:emitABC(op: number, a: number, b: number, c: number)
-    checkByte(op, "opcode", self:line())
-    checkByte(a, "register", self:line())
-    checkByte(b, "operand b", self:line())
-    checkByte(c, "operand c", self:line())
+    checkByte(op, "opcode")
+    checkByte(a, "register")
+    checkByte(b, "operand b")
+    checkByte(c, "operand c")
     self:push(op + a * 256 + b * 65536 + c * 16777216)
 end
 
 function Builder:emitAD(op: number, a: number, d: number)
-    checkByte(op, "opcode", self:line())
-    checkByte(a, "register", self:line())
-    checkInteger(d, "operand d", -32768, 32767, self:line())
+    checkByte(op, "opcode")
+    checkByte(a, "register")
+    checkInteger(d, "operand d", -32768, 32767)
     self:push(op + a * 256 + (if d < 0 then d + 65536 else d) * 65536)
 end
 
 function Builder:emitAux(value: number)
-    checkInteger(value, "aux", 0, 4294967295, self:line())
+    checkInteger(value, "aux", 0, 4294967295)
     self:push(value)
 end
 
 function Builder:addConstantString(value: string): number
     if type(value) ~= "string" then
-        fail("constant value must be a string", self:line())
+        fail("constant value must be a string")
     end
     if self.current == nil then
-        fail("addConstantString called with no open function", self:line())
+        fail("addConstantString called with no open function")
     end
     local key = "s\0" .. value
     local id = self.current.constantIds[key]
@@ -320,10 +316,10 @@ end
 
 function Builder:addConstantNumber(value: number): number
     if type(value) ~= "number" then
-        fail("constant value must be a number", self:line())
+        fail("constant value must be a number")
     end
     if self.current == nil then
-        fail("addConstantNumber called with no open function", self:line())
+        fail("addConstantNumber called with no open function")
     end
     -- Numbers dedupe by raw bits, so 0 and -0 stay distinct.
     local key = "n\0" .. string.pack("<d", value)
@@ -345,7 +341,7 @@ end
 
 function Builder:addConstantNil(): number
     if self.current == nil then
-        fail("addConstantNil called with no open function", self:line())
+        fail("addConstantNil called with no open function")
     end
     local key = "z\0"
     local id = self.current.constantIds[key]
@@ -365,7 +361,7 @@ end
 
 function Builder:addConstantBoolean(value: boolean): number
     if self.current == nil then
-        fail("addConstantBoolean called with no open function", self:line())
+        fail("addConstantBoolean called with no open function")
     end
     local key = "b\0" .. tostring(value)
     local id = self.current.constantIds[key]
@@ -386,7 +382,7 @@ end
 
 function Builder:addImport(iid: number): number
     if self.current == nil then
-        fail("addImport called with no open function", self:line())
+        fail("addImport called with no open function")
     end
     local key = "i\0" .. tostring(iid)
     local id = self.current.constantIds[key]
@@ -407,7 +403,7 @@ end
 
 function Builder:addConstantTable(shape: any): number
     if self.current == nil then
-        fail("addConstantTable called with no open function", self:line())
+        fail("addConstantTable called with no open function")
     end
     -- The dedupe key is the serialized shape: the key count and constant marker first, then the ids.
     local key = { "T\0", tostring(#shape.keys), if shape.hasConstants then "c" else "t", "\0" }
@@ -438,9 +434,9 @@ end
 
 function Builder:addConstantClosure(protoId: number): number
     if self.current == nil then
-        fail("addConstantClosure called with no open function", self:line())
+        fail("addConstantClosure called with no open function")
     end
-    checkInteger(protoId, "closure proto", 0, 2 ^ 31 - 1, self:line())
+    checkInteger(protoId, "closure proto", 0, 2 ^ 31 - 1)
     local key = "c\0" .. tostring(protoId)
     local id = self.current.constantIds[key]
     if id ~= nil then
@@ -460,7 +456,7 @@ end
 
 function Builder:emitLabel(): number
     if self.current == nil then
-        fail("emitLabel called with no open function", self:line())
+        fail("emitLabel called with no open function")
     end
     return #self.current.code
 end
@@ -511,11 +507,11 @@ end
 
 function Builder:addDebugLocal(name: string, reg: number, startpc: number, endpc: number)
     if self.current == nil then
-        fail("addDebugLocal called with no open function", self:line())
+        fail("addDebugLocal called with no open function")
     end
     self.current.debugLocals[#self.current.debugLocals + 1] = {
         nameId = self:addString(name),
-        reg = checkByte(reg, "debug local register", self:line()),
+        reg = checkByte(reg, "debug local register"),
         startpc = startpc,
         endpc = endpc,
     }
@@ -523,7 +519,7 @@ end
 
 function Builder:addDebugUpvalue(name: string)
     if self.current == nil then
-        fail("addDebugUpvalue called with no open function", self:line())
+        fail("addDebugUpvalue called with no open function")
     end
     self.current.debugUpvalues[#self.current.debugUpvalues + 1] = self:addString(name)
 end
@@ -595,9 +591,9 @@ end
 
 function Builder:addChildFunction(functionId: number): number
     if self.current == nil then
-        fail("addChildFunction called with no open function", self:line())
+        fail("addChildFunction called with no open function")
     end
-    checkInteger(functionId, "child function id", 0, #self.functions - 1, self:line())
+    checkInteger(functionId, "child function id", 0, #self.functions - 1)
     local existing = self.current.childIndexById[functionId]
     if existing ~= nil then
         return existing
@@ -615,9 +611,9 @@ function Builder:endFunction(maxstack: number, numupvalues: number?): number
     if self.current == nil then
         fail("endFunction called with no open function")
     end
-    checkInteger(maxstack, "maxstacksize", 1, bytecode.MAX_STACK, self:line())
+    checkInteger(maxstack, "maxstacksize", 1, bytecode.MAX_STACK)
     self.current.maxstack = maxstack
-    self.current.nups = checkByte(numupvalues or 0, "numupvalues", self:line())
+    self.current.nups = checkByte(numupvalues or 0, "numupvalues")
     if self.current.hasLongJumps then
         self:expandJumps()
     end

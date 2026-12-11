@@ -3,6 +3,7 @@ local analysis = require("./analysis")
 local bytecode = require("../bytecode")
 local constants = require("./constants")
 local costmodel = require("./costmodel")
+local diagnostic = require("./diagnostic")
 local registry = require("../stdlib/registry")
 local shapes = require("./shapes")
 
@@ -329,15 +330,7 @@ local MAX_UPVALUES = 200
 local MAX_REGISTERS = 255
 
 local function fail(line: number, message: string): never
-    local detail = "luae: " .. message
-    error(
-        setmetatable({ line = line, message = message }, {
-            __tostring = function()
-                return detail
-            end,
-        }),
-        0
-    )
+    diagnostic.raise(line, message)
 end
 
 local Codegen = {}
@@ -2065,14 +2058,14 @@ function Codegen:validateContinueUntil(node: any)
     end
     local used = findLocalUse(node.condition, after)
     if used ~= nil then
-        error({
-            line = node.condition.line,
-            message = string.format(
+        diagnostic.raise(
+            node.condition.line,
+            string.format(
                 "Local %s used in the repeat..until condition is undefined because continue statement on line %d jumps over it",
                 used.name,
                 first.line
-            ),
-        }, 0)
+            )
+        )
     end
 end
 

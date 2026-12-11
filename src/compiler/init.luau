@@ -1,5 +1,6 @@
 -- Lune resolves an init.luau's relative requires from the directory above it.
 local codegen = require("./compiler/codegen")
+local diagnostic = require("./compiler/diagnostic")
 local lexer = require("./compiler/lexer")
 local parser = require("./compiler/parser")
 
@@ -45,10 +46,6 @@ local function headerLevel(comments: { any }, fallback: number): number
     return level
 end
 
-local function withLocation(shortSource: string, line: number, message: string): string
-    return string.format("%s:%d: %s", shortSource, line, message)
-end
-
 function compiler.compile(source: any, options: any, shortSource: any): (string?, string?)
     if type(source) ~= "string" then
         error("luae: source must be a string", 0)
@@ -59,36 +56,20 @@ function compiler.compile(source: any, options: any, shortSource: any): (string?
     local name = shortSource or "script"
     local settings = compiler.validateOptions(options)
 
-    local lexed, tokens, lexError, hotComments = pcall(lexer.lex, source)
-    if not lexed then
-        if type(tokens) == "table" and tokens.line ~= nil then
-            return nil, withLocation(name, tokens.line, tokens.message)
-        end
-        error(tokens, 0)
+    local ok, result = pcall(function()
+        local tokens, hotComments = lexer.lex(source)
+        settings.optimizationLevel = headerLevel(hotComments, settings.optimizationLevel)
+        local tree = parser.parse(tokens)
+        return codegen.compile(tree, settings)
+    end)
+    if ok then
+        return result
     end
-    if tokens == nil then
-        return nil, withLocation(name, lexError.line, lexError.message)
+    local located = diagnostic.locate(name, result)
+    if located == nil then
+        error(result, 0)
     end
-
-    settings.optimizationLevel = headerLevel(hotComments or {}, settings.optimizationLevel)
-
-    local parsed, tree = pcall(parser.parse, tokens)
-    if not parsed then
-        if type(tree) == "table" and tree.line ~= nil then
-            return nil, withLocation(name, tree.line, tree.message)
-        end
-        error(tree, 0)
-    end
-
-    local ok, chunk = pcall(codegen.compile, tree, settings)
-    if not ok then
-        if type(chunk) == "table" and chunk.line ~= nil then
-            return nil, withLocation(name, chunk.line, chunk.message)
-        end
-        local reason = tostring(chunk):gsub("^luae: ", "")
-        return nil, withLocation(name, tree.line, reason)
-    end
-    return chunk
+    return nil, located
 end
 
 return compiler

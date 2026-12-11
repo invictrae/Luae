@@ -1,4 +1,5 @@
 local ast = require("./ast")
+local diagnostic = require("./diagnostic")
 
 local parser = {}
 
@@ -51,7 +52,7 @@ local loopDepth = 0
 local varargFunctions: { boolean } = {}
 
 local function fail(token: any, message: string): never
-    error({ line = token.line, message = message }, 0)
+    diagnostic.raise(token.line, message)
 end
 
 local function peek(offset: number?): any
