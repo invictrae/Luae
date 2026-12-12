@@ -68,8 +68,8 @@ test: check unit conformance
 setup:
     lune setup
 
+cli *args:
+    lune run src/cli.luau {{args}}
+
 run:
     lune run src/init.luau
-
-watch:
-    bacon
