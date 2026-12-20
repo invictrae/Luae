@@ -1,5 +1,6 @@
 -- fold literals, locals and unescaped local tables into constants; O2 also handles builtin calls and math constants
 local builtinfold = require("./builtinfold")
+local registry = require("../stdlib/registry")
 local constants = {}
 
 local STRING_LIMIT = 4096
@@ -249,7 +250,8 @@ function analyze(state: any, node: any): any?
         end
         if foldingEnabled(state) and not node.selfCall then
             local owner, method = resolveGlobal(state, node.callee)
-            if method ~= nil and builtinfold.isFoldable(owner, method) then
+            local entry = if method ~= nil then registry.entry(owner, method) else nil
+            if entry ~= nil and entry.fold then
                 local foldable = true
                 for index = 1, #node.args do
                     local argument = arguments[index]

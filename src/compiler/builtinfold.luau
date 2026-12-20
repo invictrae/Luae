@@ -1,4 +1,6 @@
 -- O2 fold cases: builtins that return a literal when given constant arguments
+local registry = require("../stdlib/registry")
+
 local builtinfold = {}
 
 local function cbool(value: boolean): any
@@ -55,58 +57,6 @@ local function isfinite(value: number): boolean
     return value == value and value ~= math.huge and value ~= -math.huge
 end
 
-local FOLDABLE = {
-    ["math.abs"] = true,
-    ["math.acos"] = true,
-    ["math.asin"] = true,
-    ["math.atan2"] = true,
-    ["math.atan"] = true,
-    ["math.ceil"] = true,
-    ["math.cosh"] = true,
-    ["math.cos"] = true,
-    ["math.deg"] = true,
-    ["math.exp"] = true,
-    ["math.floor"] = true,
-    ["math.fmod"] = true,
-    ["math.ldexp"] = true,
-    ["math.log10"] = true,
-    ["math.log"] = true,
-    ["math.max"] = true,
-    ["math.min"] = true,
-    ["math.pow"] = true,
-    ["math.rad"] = true,
-    ["math.sinh"] = true,
-    ["math.sin"] = true,
-    ["math.sqrt"] = true,
-    ["math.tanh"] = true,
-    ["math.tan"] = true,
-    ["math.clamp"] = true,
-    ["math.sign"] = true,
-    ["math.round"] = true,
-    ["math.lerp"] = true,
-    ["math.isnan"] = true,
-    ["math.isinf"] = true,
-    ["math.isfinite"] = true,
-    ["bit32.arshift"] = true,
-    ["bit32.band"] = true,
-    ["bit32.bnot"] = true,
-    ["bit32.bor"] = true,
-    ["bit32.bxor"] = true,
-    ["bit32.btest"] = true,
-    ["bit32.extract"] = true,
-    ["bit32.lrotate"] = true,
-    ["bit32.lshift"] = true,
-    ["bit32.replace"] = true,
-    ["bit32.rrotate"] = true,
-    ["bit32.rshift"] = true,
-    ["string.byte"] = true,
-    ["string.char"] = true,
-    ["string.len"] = true,
-    ["string.sub"] = true,
-    type = true,
-    typeof = true,
-}
-
 local MATH_CONSTANTS = {
     pi = math.pi,
     huge = math.huge,
@@ -116,11 +66,6 @@ local MATH_CONSTANTS = {
     sqrt2 = 1.41421356237309504880,
     tau = 6.28318530717958647692,
 }
-
-function builtinfold.isFoldable(owner: string?, method: string): boolean
-    local key = if owner == nil then method else owner .. "." .. method
-    return FOLDABLE[key] == true
-end
 
 function builtinfold.mathConstant(name: string): any?
     local value = MATH_CONSTANTS[name]
@@ -459,7 +404,8 @@ local function foldType(args: { any }): any?
 end
 
 function builtinfold.fold(owner: string?, method: string, args: { any }): any?
-    if not builtinfold.isFoldable(owner, method) then
+    local entry = registry.entry(owner, method)
+    if entry == nil or not entry.fold then
         return nil
     end
     if owner == "math" then

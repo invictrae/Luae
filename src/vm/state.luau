@@ -82,18 +82,7 @@ function state.createState(adapterRecord: any, options: any): any
     for _, entry in auxiliary do
         vm.builtinNames[entry.value] = entry.name
     end
-    vm.fastcalls = {}
-    for _, entry in ipairs(registry.entries) do
-        if entry.fast then
-            local owner = root
-            if entry.owner ~= nil then
-                owner = root[entry.owner]
-            end
-            if type(owner) == "table" and type(owner[entry.method]) == "function" then
-                vm.fastcalls[entry.id] = owner[entry.method]
-            end
-        end
-    end
+    vm.fastcalls = registry.bind(root)
     vm.fastpcalls = { [0] = root.pcall, [1] = root.xpcall }
     local function loadSource(source: any, shortSource: string, environment: any): (any?, string?)
         local blob, message = compiler.compile(source, settings.compileOptions, shortSource)

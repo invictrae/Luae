@@ -927,12 +927,12 @@ function Codegen:resolveGlobalName(expr: any): (string?, string?)
     return owner, method
 end
 
-function Codegen:builtinId(expr: any): number?
+function Codegen:builtinEntry(expr: any): any?
     local owner, method = self:resolveGlobalName(expr)
     if method == nil then
         return nil
     end
-    return registry.fastcallId(owner, method)
+    return registry.entry(owner, method)
 end
 
 -- loop fast forms only trust a bare global (or a local alias of one), never a library member
@@ -949,7 +949,7 @@ local function unwrapGroup(expression: any): any
 end
 
 function Codegen:isBuiltinCall(node: any): boolean
-    return node.kind == "Call" and not node.selfCall and self:builtinId(node.callee) ~= nil
+    return node.kind == "Call" and not node.selfCall and self:builtinEntry(node.callee) ~= nil
 end
 
 function Codegen:isRegCaptured(reg: number): boolean
@@ -970,9 +970,11 @@ function Codegen:isExprMultRet(node: any): boolean
     if self.constants[node] ~= nil then
         return false
     end
-    if self.optimizationLevel >= 2 and self:isBuiltinCall(node) then
-        local owner, method = self:resolveGlobalName(node.callee)
-        return registry.resultCount(owner, method) ~= 1
+    if self.optimizationLevel >= 2 and not node.selfCall then
+        local entry = self:builtinEntry(node.callee)
+        if entry ~= nil then
+            return entry.results ~= 1
+        end
     end
     local func = self:resolveFunctionExpr(node.callee)
     local info = if func ~= nil then self.functionInfo[func] else nil
@@ -1130,18 +1132,19 @@ end
 
 -- upstream falls back to generic mode when no specialized mode fits, including zero or too many args
 function Codegen:planFastcall(node: any, count: number, multret: boolean): any?
-    local id = self:builtinId(node.callee)
-    if id == nil then
+    local entry = self:builtinEntry(node.callee)
+    if entry == nil then
         return nil
     end
+    local id = entry.id
     local argumentCount = #node.args
-    if id == registry.fastcallId(nil, "select") then
+    if entry.owner == nil and entry.method == "select" then
         if argumentCount == 2 and node.args[2].kind == "Vararg" and not multret and count == 1 then
             return { id = id, mode = "select" }
         end
         return nil
     end
-    if id == registry.fastcallId("bit32", "extract") and argumentCount == 3 then
+    if entry.owner == "bit32" and entry.method == "extract" and argumentCount == 3 then
         local field = literalNumber(node.args[2])
         local width = literalNumber(node.args[3])
         if field ~= nil and width ~= nil then
